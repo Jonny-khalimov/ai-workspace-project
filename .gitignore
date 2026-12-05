@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Node
+node_modules/
+.next/
+out/
+
+# Env files (secrets): only .env.example is committed
+.env
+.env.local
+.env.*.local
+
+# OS files
+.DS_Store
+Thumbs.db

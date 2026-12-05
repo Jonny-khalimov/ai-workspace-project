@@ -1,0 +1,45 @@
+# AI Workspace
+
+A portfolio platform with a shared AI core and three products:
+
+1. **Document assistant**: RAG + agents over company documents (login required)
+2. **Meeting assistant**: audio → Korean meeting minutes + action items (login required)
+3. **Lease contract checker**: 전세/월세 contract risk analysis (public page)
+
+## Stack
+
+- `web/`: Next.js (App Router) + TypeScript + Tailwind
+- `api/`: FastAPI (Python 3.12), managed with [uv](https://docs.astral.sh/uv/)
+
+## Run locally
+
+Requirements: Node 20+, uv.
+
+**Backend** (terminal 1):
+
+```bash
+cd api
+cp .env.example .env   # first time only
+uv sync
+uv run uvicorn app.main:app --reload --port 8000
+```
+
+Check it: http://localhost:8000/health
+
+**Frontend** (terminal 2):
+
+```bash
+cd web
+cp .env.example .env.local   # first time only
+npm install
+npm run dev
+```
+
+Open http://localhost:3000. The page should show "API connected".
+
+## Tests
+
+```bash
+cd api
+uv run pytest
+```
