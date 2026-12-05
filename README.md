@@ -13,7 +13,15 @@ A portfolio platform with a shared AI core and three products:
 
 ## Run locally
 
-Requirements: Node 20+, uv.
+Requirements: Node 20+, uv, Docker, Supabase CLI.
+
+**Database + auth** (local Supabase in Docker, from the repo root):
+
+```bash
+supabase start          # Studio: http://127.0.0.1:54323
+supabase db reset       # optional: rebuild the DB from supabase/migrations
+supabase stop           # when you are done
+```
 
 **Backend** (terminal 1):
 
@@ -41,5 +49,6 @@ Open http://localhost:3000. The page should show "API connected".
 
 ```bash
 cd api
-uv run pytest
+uv run pytest -m "not integration"   # unit tests, no services needed
+uv run pytest -m integration         # needs `supabase start`
 ```

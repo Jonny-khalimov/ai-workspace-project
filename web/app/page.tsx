@@ -1,4 +1,7 @@
+import Link from "next/link";
+
 import { ApiStatus } from "@/components/api-status";
+import { Button } from "@/components/ui/button";
 
 export default function Home() {
   return (
@@ -6,6 +9,14 @@ export default function Home() {
       <h1 className="text-4xl font-bold">AI Workspace</h1>
       <p className="text-lg">Hello 👋</p>
       <ApiStatus />
+      <div className="flex gap-3">
+        <Button nativeButton={false} render={<Link href="/login" />}>
+          Log in
+        </Button>
+        <Button variant="outline" nativeButton={false} render={<Link href="/signup" />}>
+          Sign up
+        </Button>
+      </div>
     </main>
   );
 }
