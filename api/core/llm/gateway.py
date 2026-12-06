@@ -1,0 +1,733 @@
+"""The LLM gateway: the ONLY thing the rest of the app uses to talk to LLMs.
+
+For each call it:
+  1. picks the task chain (answer / fast / json / vision),
+  2. skips models that can't take the call (capabilities, cooldown, circuit
+     breaker, daily cap, local rate limit),
+  3. calls the model with a timeout, retrying temporary errors with backoff,
+  4. falls back to the next model if this one keeps failing,
+  5. records usage, cost, a structured log line and a trace.
+"""
+
+import asyncio
+import json
+import logging
+import math
+import re
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date
+from functools import partial
+from typing import Any
+
+from fastapi import Request
+from pydantic import BaseModel, ValidationError
+from tenacity import AsyncRetrying, RetryCallState, retry_if_exception, stop_after_attempt, wait_exponential_jitter
+
+from app.config import Settings
+from core.llm.base import LLMProvider
+from core.llm.catalog import MODEL_CATALOG, get_spec
+from core.llm.chains import GEMINI, GROQ, OPENROUTER, TASKS, ModelRef, build_chains, validate_chains
+from core.llm.errors import (
+    AllModelsFailedError,
+    AllProvidersBusyError,
+    AuthError,
+    EmbeddingError,
+    JSONOutputError,
+    LLMConfigError,
+    LLMError,
+    NotSupported,
+    ProviderError,
+    ProviderTimeoutError,
+    RateLimitedError,
+    TransientError,
+)
+from core.llm.limits import Clock, DailyUsage, ModelState, RateLimiter, TokenBudget, quota_today
+from core.llm.pricing import estimate_cost_usd
+from core.llm.providers.gemini import GeminiProvider
+from core.llm.providers.openai_compatible import OpenAICompatibleProvider
+from core.llm.types import ChatMessage, Completion, EmbeddingResult, EmbedTask, JSONResult, LLMResponse, StreamChunk, Task
+from core.observability.tracing import CallTrace, NoopTracer, Tracer, TraceSpan, create_tracer
+
+logger = logging.getLogger("core.llm")
+
+type Sleep = Callable[[float], Awaitable[None]]
+
+
+@dataclass(frozen=True)
+class GatewayPolicy:
+    # We have several models, so failing fast and falling back beats waiting.
+    timeout_s: float = 30.0  # per model call (generate / json / one embed batch)
+    stream_first_token_timeout_s: float = 15.0  # stream: no first token by then = next model
+    request_deadline_s: float = 60.0  # total budget for one gateway request
+    max_attempts: int = 2  # per model: 1 try + 1 short retry (429/5xx only, never timeouts)
+    backoff_initial_s: float = 1.0
+    backoff_max_s: float = 2.0
+    backoff_jitter_s: float = 0.5
+    max_retry_wait_s: float = 2.0  # never wait longer than this before retrying the same model
+    default_cooldown_s: float = 60.0  # after a 429 without Retry-After
+    circuit_failures: int = 3  # consecutive 5xx/timeouts that open the breaker
+    circuit_open_s: float = 30.0
+    max_rate_wait_s: float = 10.0  # chat: longest wait for our own RPM/TPM limits, else next model
+    max_embed_wait_s: float = 65.0  # embeddings have no fallback, so a batch waits for the next minute
+    daily_cap_ratio: float = 0.95  # stop at 95% of a daily limit, keep a margin
+    embed_batch_size: int = 100  # Gemini batch embed limit
+
+
+@dataclass(frozen=True)
+class Needs:
+    """What a call requires from a model."""
+
+    tokens: int = 0  # prompt + max output: must fit the context window
+    prompt_tokens: int = 0  # booked against the per-minute token budget before the call
+    vision: bool = False
+    json: bool = False
+
+
+class LocalLimitError(LLMError):
+    """Our own rate limiter says this model is busy for too long."""
+
+
+def estimate_tokens(text: str) -> int:
+    """Rough estimate: ~2 characters per token (Korean is denser than English).
+
+    Only used to skip models whose context window is clearly too small and for
+    daily token caps, so a rough number is enough.
+    """
+    return math.ceil(len(text) / 2)
+
+
+def _messages_chars(messages: Sequence[ChatMessage]) -> int:
+    return sum(len(m.content) for m in messages)
+
+
+class LLMGateway:
+    def __init__(
+        self,
+        *,
+        providers: Mapping[str, LLMProvider],
+        chains: Mapping[Task, Sequence[ModelRef]],
+        embedding: ModelRef | None,
+        embedding_dim: int,
+        policy: GatewayPolicy | None = None,
+        tracer: Tracer | None = None,
+        disabled_providers: Sequence[str] = (),
+        clock: Clock = time.monotonic,
+        sleep: Sleep = asyncio.sleep,
+        today: Callable[[], date] = quota_today,
+    ) -> None:
+        validate_chains(chains, list(providers))
+        self.providers = dict(providers)
+        self.chains = {task: list(chain) for task, chain in chains.items()}
+        self.embedding = embedding
+        self.embedding_dim = embedding_dim
+        self.policy = policy or GatewayPolicy()
+        self.tracer: Tracer = tracer or NoopTracer()
+        self.disabled_providers = list(disabled_providers)
+        self._clock = clock
+        self._sleep = sleep
+        self._today = today
+        self._states: dict[str, ModelState] = {}
+        self._backoff = wait_exponential_jitter(
+            initial=self.policy.backoff_initial_s,
+            max=self.policy.backoff_max_s,
+            jitter=self.policy.backoff_jitter_s,
+        )
+
+    # ------------------------------------------------------------------ setup
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> "LLMGateway":
+        providers: dict[str, LLMProvider] = {}
+        models: dict[str, list[str]] = {}
+        disabled: list[str] = []
+
+        if settings.gemini_api_key:
+            providers[GEMINI] = GeminiProvider(settings.gemini_api_key.get_secret_value())
+            models[GEMINI] = settings.gemini_model
+        else:
+            disabled.append(GEMINI)
+
+        # Every OpenAI-compatible vendor is just (name, key, base_url, models).
+        for name, key, base_url, model_ids in [
+            (GROQ, settings.groq_api_key, settings.groq_base_url, settings.groq_model),
+            (OPENROUTER, settings.openrouter_api_key, settings.openrouter_base_url, settings.openrouter_model),
+        ]:
+            if key and model_ids:
+                vision = frozenset(m for m in model_ids if get_spec(m).supports_vision)
+                providers[name] = OpenAICompatibleProvider(
+                    name=name, api_key=key.get_secret_value(), base_url=base_url, vision_models=vision
+                )
+                models[name] = model_ids
+            else:
+                disabled.append(name)
+
+        for model_ids in models.values():
+            for model in model_ids:
+                if model not in MODEL_CATALOG:
+                    logger.warning("llm_unknown_model model=%s using conservative default capabilities", model)
+
+        embedding = (
+            ModelRef(GEMINI, settings.gemini_embedding_model, get_spec(settings.gemini_embedding_model))
+            if GEMINI in providers
+            else None
+        )
+        if embedding is None:
+            raise LLMConfigError("Embeddings need GEMINI_API_KEY (there is no embedding fallback).")
+
+        return cls(
+            providers=providers,
+            chains=build_chains(models),
+            embedding=embedding,
+            embedding_dim=settings.embedding_dim,
+            policy=GatewayPolicy(
+                timeout_s=settings.llm_timeout_s,
+                stream_first_token_timeout_s=settings.llm_stream_first_token_timeout_s,
+                request_deadline_s=settings.llm_request_deadline_s,
+                max_attempts=settings.llm_max_attempts,
+            ),
+            tracer=create_tracer(settings),
+            disabled_providers=disabled,
+        )
+
+    async def aclose(self) -> None:
+        self.tracer.flush()
+        for provider in self.providers.values():
+            await provider.aclose()
+
+    # ----------------------------------------------------------- public API
+
+    async def generate(
+        self,
+        messages: Sequence[ChatMessage],
+        *,
+        task: Task = "answer",
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> LLMResponse:
+        def call(ref: ModelRef) -> Awaitable[Completion]:
+            return self.providers[ref.provider].generate(
+                ref.model, messages, temperature=temperature, max_tokens=max_tokens
+            )
+
+        return await self._complete(messages, task, "generate", call, max_tokens, json_mode=False)
+
+    async def generate_json[T: BaseModel](
+        self,
+        messages: Sequence[ChatMessage],
+        schema: type[T],
+        *,
+        task: Task = "json",
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> JSONResult[T]:
+        """Return a validated `schema` instance. On invalid output, retry ONCE with the error, then raise."""
+        schema_json = json.dumps(schema.model_json_schema(), ensure_ascii=False)
+        instruction = ChatMessage(
+            role="system",
+            content=f"Respond with ONLY a JSON object (no markdown) that matches this JSON Schema:\n{schema_json}",
+        )
+        attempt_messages: list[ChatMessage] = [instruction, *messages]
+        deadline = self._clock() + self.policy.request_deadline_s  # shared by the repair attempt
+
+        for attempt in (1, 2):
+            msgs = list(attempt_messages)
+
+            def call(ref: ModelRef, msgs: list[ChatMessage] = msgs) -> Awaitable[Completion]:
+                return self.providers[ref.provider].generate_json(
+                    ref.model, msgs, schema, temperature=temperature, max_tokens=max_tokens
+                )
+
+            response = await self._complete(msgs, task, "json", call, max_tokens, json_mode=True, deadline=deadline)
+            try:
+                data = schema.model_validate_json(_strip_code_fence(response.text))
+                return JSONResult[schema](data=data, response=response)  # type: ignore[valid-type]
+            except ValidationError as err:
+                error_summary = _short_validation_error(err)
+                logger.info("llm_json_invalid attempt=%d model=%s error=%s", attempt, response.model, error_summary)
+                if attempt == 2:
+                    raise JSONOutputError(
+                        f"Model returned invalid JSON for {schema.__name__} twice. Last error: {error_summary}"
+                    ) from err
+                attempt_messages += [
+                    ChatMessage(role="assistant", content=response.text[:4000]),
+                    ChatMessage(
+                        role="user",
+                        content=f"Your previous output was invalid: {error_summary}. "
+                        "Reply again with ONLY the corrected JSON object.",
+                    ),
+                ]
+        raise AssertionError("unreachable")
+
+    async def stream(
+        self,
+        messages: Sequence[ChatMessage],
+        *,
+        task: Task = "answer",
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> AsyncIterator[StreamChunk]:
+        """Stream text pieces, then a final chunk (done=True) with usage.
+
+        Fallback is only possible BEFORE the first piece arrives: once text has
+        been sent to the user we cannot switch to another model mid-answer.
+        """
+        needs = self._needs(messages, task, max_tokens, json_mode=False)
+        trace = CallTrace(task=task, operation="stream", input_chars=_messages_chars(messages))
+        span = self.tracer.start(trace)
+        started = self._clock()
+
+        async def open_stream(ref: ModelRef) -> tuple[Completion, AsyncIterator[Completion]]:
+            iterator = self.providers[ref.provider].stream(
+                ref.model, messages, temperature=temperature, max_tokens=max_tokens
+            )
+            try:
+                first = await anext(iterator)
+            except BaseException:
+                await _aclose(iterator)
+                raise
+            return first, iterator
+
+        deadline = started + self.policy.request_deadline_s  # applies until the first token arrives
+        try:
+            (first, iterator), ref = await self._run_chain(
+                task, needs, open_stream, trace, deadline,
+                timeout_s=self.policy.stream_first_token_timeout_s,
+            )
+        except LLMError as err:
+            self._finish(trace, span, started, error=err)
+            raise
+
+        fallback = ref.key != self.chains[task][0].key
+        tokens_in = tokens_out = 0
+        try:
+            piece: Completion | None = first
+            while piece is not None:
+                tokens_in, tokens_out = max(tokens_in, piece.tokens_in), max(tokens_out, piece.tokens_out)
+                if piece.text:
+                    yield StreamChunk(text=piece.text, provider=ref.provider, model=ref.model, fallback_used=fallback)
+                try:
+                    async with asyncio.timeout(self.policy.timeout_s):  # idle timeout between pieces
+                        piece = await anext(iterator)
+                except StopAsyncIteration:
+                    piece = None
+        except TimeoutError as exc:
+            err = ProviderTimeoutError(
+                f"stream stalled (no text for {self.policy.timeout_s:.0f}s)", provider=ref.provider, model=ref.model
+            )
+            self._finish(trace, span, started, error=err)
+            raise err from exc
+        except LLMError as err:
+            self._finish(trace, span, started, error=err)
+            raise
+        finally:
+            await _aclose(iterator)
+
+        response = self._make_response(Completion(tokens_in=tokens_in, tokens_out=tokens_out), ref, task, started)
+        self._record_tokens(ref, tokens_in + tokens_out, booked=needs.prompt_tokens)
+        self._finish(trace, span, started, response=response)
+        yield StreamChunk(
+            provider=ref.provider,
+            model=ref.model,
+            done=True,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            latency_ms=response.latency_ms,
+            estimated_cost_usd=response.estimated_cost_usd,
+            fallback_used=fallback,
+        )
+
+    async def embed(self, texts: Sequence[str], *, task: EmbedTask = "document") -> EmbeddingResult:
+        """Embed texts in batches. `task` picks the right embedding type for documents vs queries.
+
+        No fallback: vectors from two different models live in different spaces
+        and can't be compared, so mixing them would silently break search.
+        """
+        if self.embedding is None:
+            raise EmbeddingError("No embedding model configured (needs GEMINI_API_KEY).")
+        ref = self.embedding
+        provider = self.providers[ref.provider]
+        trace = CallTrace(task=f"embed_{task}", operation="embed", input_chars=sum(len(t) for t in texts))
+        span = self.tracer.start(trace)
+        started = self._clock()
+        trace.attempted.append(ref.key)
+
+        vectors: list[list[float]] = []
+        try:
+            for batch in self._embed_batches(texts, ref.spec.tokens_per_minute):
+                batch_tokens = sum(estimate_tokens(t) for t in batch)
+                skip = self._skip_reason(ref, Needs())
+                if skip:
+                    raise EmbeddingError(f"Embedding model {ref.model} is unavailable ({skip}). There is no fallback.")
+                try:
+                    # If this batch would exceed this minute's token budget, it WAITS (no fallback).
+                    batch_vectors = await self._call_model(
+                        ref,
+                        partial(provider.embed, ref.model, batch, task=task, dim=self.embedding_dim),
+                        trace,
+                        tokens=batch_tokens,
+                        max_wait_s=self.policy.max_embed_wait_s,
+                    )
+                except (ProviderError, LocalLimitError, NotSupported) as err:
+                    raise EmbeddingError(f"Embedding with {ref.model} failed: {err}") from err
+                vectors.extend(batch_vectors)
+            for vector in vectors:
+                if len(vector) != self.embedding_dim:
+                    raise EmbeddingError(f"Expected {self.embedding_dim} dims from {ref.model}, got {len(vector)}.")
+        except LLMError as err:
+            self._finish(trace, span, started, error=err)
+            raise
+
+        tokens = sum(estimate_tokens(t) for t in texts)  # the embed API does not return usage
+        self._record_tokens(ref, tokens, booked=tokens)
+        response = self._make_response(Completion(tokens_in=tokens), ref, trace.task, started)
+        self._finish(trace, span, started, response=response)
+        return EmbeddingResult(vectors=vectors, model=ref.model, dim=self.embedding_dim)
+
+    def _embed_batches(self, texts: Sequence[str], tpm: int | None) -> list[list[str]]:
+        """Split texts into batches of at most `embed_batch_size` texts AND at most
+        `tpm` estimated tokens, so every batch can fit into one minute's budget."""
+        batches: list[list[str]] = []
+        current: list[str] = []
+        current_tokens = 0
+        for text in texts:
+            tokens = estimate_tokens(text)
+            too_many = len(current) >= self.policy.embed_batch_size
+            too_big = tpm is not None and current_tokens + tokens > tpm
+            if current and (too_many or too_big):
+                batches.append(current)
+                current, current_tokens = [], 0
+            current.append(text)
+            current_tokens += tokens
+        if current:
+            batches.append(current)
+        return batches
+
+    def status(self) -> dict[str, Any]:
+        """Health and usage per provider+model (for GET /dev/llm/providers)."""
+        now = self._clock()
+        refs: dict[str, ModelRef] = {}
+        for chain in self.chains.values():
+            refs.update({ref.key: ref for ref in chain})
+        if self.embedding:
+            refs[self.embedding.key] = self.embedding
+
+        models = []
+        for key, ref in refs.items():
+            state = self._state(ref)
+            usage = state.usage_for(self._today())
+            if state.cooldown_until > now:
+                health = "cooldown"
+            elif state.circuit_open_until > now:
+                health = "circuit_open"
+            else:
+                health = "healthy"
+            models.append(
+                {
+                    "provider": ref.provider,
+                    "model": ref.model,
+                    "health": health,
+                    "available_in_s": round(max(state.cooldown_until, state.circuit_open_until, now) - now, 1),
+                    "requests_today": usage.requests,
+                    "tokens_today": usage.tokens,
+                    "tokens_this_minute": state.token_budget.used(),
+                    "limits": {
+                        "rpm": ref.spec.rpm,
+                        "tokens_per_minute": ref.spec.tokens_per_minute,
+                        "requests_per_day": ref.spec.requests_per_day,
+                        "tokens_per_day": ref.spec.tokens_per_day,
+                    },
+                    "successes_total": state.successes_total,
+                    "errors_total": state.errors_total,
+                    "last_error": state.last_error,
+                    "tasks": [t for t in TASKS if any(r.key == key for r in self.chains.get(t, []))],
+                }
+            )
+        return {
+            "providers": [{"name": n, "enabled": True} for n in self.providers]
+            + [{"name": n, "enabled": False} for n in self.disabled_providers],
+            "chains": {task: [r.key for r in chain] for task, chain in self.chains.items()},
+            "embedding": {"model": self.embedding.model if self.embedding else None, "dim": self.embedding_dim},
+            "tracing": "langfuse" if self.tracer.enabled else "off",
+            "models": models,
+        }
+
+    # ------------------------------------------------------------- internals
+
+    async def _complete(
+        self,
+        messages: Sequence[ChatMessage],
+        task: Task,
+        operation: str,
+        call: Callable[[ModelRef], Awaitable[Completion]],
+        max_tokens: int | None,
+        *,
+        json_mode: bool,
+        deadline: float | None = None,
+    ) -> LLMResponse:
+        needs = self._needs(messages, task, max_tokens, json_mode=json_mode)
+        trace = CallTrace(task=task, operation=operation, input_chars=_messages_chars(messages))
+        span = self.tracer.start(trace)
+        started = self._clock()
+        if deadline is None:
+            deadline = started + self.policy.request_deadline_s
+        try:
+            completion, ref = await self._run_chain(task, needs, call, trace, deadline)
+        except LLMError as err:
+            self._finish(trace, span, started, error=err)
+            raise
+        self._record_tokens(ref, completion.tokens_in + completion.tokens_out, booked=needs.prompt_tokens)
+        response = self._make_response(completion, ref, task, started)
+        self._finish(trace, span, started, response=response)
+        return response
+
+    def _needs(self, messages: Sequence[ChatMessage], task: Task, max_tokens: int | None, *, json_mode: bool) -> Needs:
+        prompt_tokens = sum(estimate_tokens(m.content) for m in messages)
+        return Needs(
+            tokens=prompt_tokens + (max_tokens or 0),
+            prompt_tokens=prompt_tokens,
+            vision=task == "vision" or any(m.images for m in messages),
+            json=json_mode,
+        )
+
+    def _state(self, ref: ModelRef) -> ModelState:
+        if ref.key not in self._states:
+            self._states[ref.key] = ModelState(
+                limiter=RateLimiter(ref.spec.rpm, self._clock),
+                usage=DailyUsage(day=self._today()),
+                token_budget=TokenBudget(ref.spec.tokens_per_minute, self._clock),
+            )
+        return self._states[ref.key]
+
+    def _skip_reason(self, ref: ModelRef, needs: Needs) -> str | None:
+        """Why this model can't take the call right now (None = it can)."""
+        spec, state, now = ref.spec, self._state(ref), self._clock()
+        if needs.vision and not spec.supports_vision:
+            return "no vision support"
+        if needs.json and not spec.supports_json:
+            return "no JSON support"
+        if needs.tokens > spec.max_context_tokens:
+            return f"prompt too long (~{needs.tokens} > {spec.max_context_tokens} tokens)"
+        if spec.tokens_per_minute and needs.prompt_tokens > spec.tokens_per_minute:
+            return f"prompt bigger than the per-minute token limit (~{needs.prompt_tokens} > {spec.tokens_per_minute})"
+        if state.cooldown_until > now:
+            return f"cooldown after 429, {state.cooldown_until - now:.0f}s left"
+        if state.circuit_open_until > now:
+            return f"circuit open after repeated errors, {state.circuit_open_until - now:.0f}s left"
+        usage = state.usage_for(self._today())
+        ratio = self.policy.daily_cap_ratio
+        if spec.requests_per_day and usage.requests >= math.floor(spec.requests_per_day * ratio):
+            return f"daily request cap ({usage.requests}/{spec.requests_per_day})"
+        if spec.tokens_per_day and usage.tokens + needs.tokens >= spec.tokens_per_day * ratio:
+            return f"daily token cap ({usage.tokens}/{spec.tokens_per_day})"
+        return None
+
+    async def _run_chain[R](
+        self,
+        task: Task,
+        needs: Needs,
+        call: Callable[[ModelRef], Awaitable[R]],
+        trace: CallTrace,
+        deadline: float,
+        *,
+        timeout_s: float | None = None,
+    ) -> tuple[R, ModelRef]:
+        """Try each model of the chain in order; return the first success.
+
+        Stops with AllProvidersBusyError when the request's total deadline runs out.
+        """
+        reasons: list[str] = []
+        for ref in self.chains[task]:
+            if self._clock() >= deadline:
+                raise AllProvidersBusyError(task, self.policy.request_deadline_s, reasons)
+            skip = self._skip_reason(ref, needs)
+            if skip:
+                reasons.append(f"{ref.key} skipped: {skip}")
+                continue
+            trace.attempted.append(ref.key)
+            try:
+                result = await self._call_model(
+                    ref, partial(call, ref), trace,
+                    deadline=deadline, timeout_s=timeout_s, tokens=needs.prompt_tokens,
+                )
+            except (ProviderError, LocalLimitError, NotSupported) as err:
+                if isinstance(err, AuthError):
+                    logger.error("llm_auth_error %s (check the API key; not retried)", ref.key)
+                reasons.append(f"{ref.key} failed: {type(err).__name__}: {err}")
+                trace.errors.append(f"{ref.key}: {type(err).__name__}")
+                continue
+            return result, ref
+        if self._clock() >= deadline:
+            raise AllProvidersBusyError(task, self.policy.request_deadline_s, reasons)
+        raise AllModelsFailedError(task, reasons)
+
+    async def _call_model[R](
+        self,
+        ref: ModelRef,
+        call: Callable[[], Awaitable[R]],
+        trace: CallTrace,
+        *,
+        deadline: float | None = None,
+        timeout_s: float | None = None,
+        tokens: int = 0,
+        max_wait_s: float | None = None,
+    ) -> R:
+        """Call one model with a timeout and at most one short retry.
+
+        - timeout: NOT retried here; the error goes up and the chain moves on.
+        - 429 / 5xx: one retry after <= max_retry_wait_s, if the deadline allows.
+        - 400 / 401 / 403: never retried.
+        """
+        state = self._state(ref)
+        per_call_s = timeout_s or self.policy.timeout_s
+
+        def remaining() -> float:
+            return math.inf if deadline is None else deadline - self._clock()
+
+        async def one_attempt() -> R:
+            # Our own limits: tokens per minute, then requests per minute. Wait if the wait
+            # is short; otherwise give up on this model (chat falls back to the next one).
+            max_wait = min(max_wait_s or self.policy.max_rate_wait_s, remaining())
+            tpm_wait = state.token_budget.reserve(tokens, max_wait)
+            if tpm_wait is None:
+                raise LocalLimitError(
+                    f"{ref.key} tokens-per-minute budget full (~{tokens} tokens, tpm={ref.spec.tokens_per_minute})"
+                )
+            rpm_wait = state.limiter.reserve(max_wait)
+            if rpm_wait is None:
+                raise LocalLimitError(f"{ref.key} local rate limit (rpm={ref.spec.rpm}) busy")
+            wait = max(tpm_wait, rpm_wait)
+            if wait > 0:
+                await self._sleep(wait)
+            attempt_s = min(per_call_s, remaining())
+            if attempt_s <= 0:
+                raise ProviderTimeoutError("request deadline reached", provider=ref.provider, model=ref.model)
+            state.usage_for(self._today()).requests += 1
+            try:
+                async with asyncio.timeout(attempt_s):
+                    result = await call()
+            except TimeoutError as exc:
+                err = ProviderTimeoutError(f"no answer within {attempt_s:.1f}s", provider=ref.provider, model=ref.model)
+                if attempt_s >= per_call_s:  # only blame the model if it had its full time
+                    self._on_failure(state, err)
+                raise err from exc
+            except ProviderError as err:
+                self._on_failure(state, err)
+                raise
+            state.consecutive_failures = 0
+            state.successes_total += 1
+            return result
+
+        def should_retry(exc: BaseException) -> bool:
+            # Leave room for the wait AND the retried call inside the deadline.
+            return self._should_retry(exc) and remaining() > self.policy.max_retry_wait_s + 1
+
+        def count_retry(_: RetryCallState) -> None:
+            trace.retries += 1
+
+        retrying = AsyncRetrying(
+            stop=stop_after_attempt(self.policy.max_attempts),
+            retry=retry_if_exception(should_retry),
+            wait=self._wait,
+            sleep=self._sleep,
+            before_sleep=count_retry,
+            reraise=True,
+        )
+        try:
+            return await retrying(one_attempt)
+        except RateLimitedError as err:
+            # Still rate limited: rest this model, let the chain move on.
+            state.cooldown_until = self._clock() + (err.retry_after_s or self.policy.default_cooldown_s)
+            raise
+
+    def _should_retry(self, exc: BaseException) -> bool:
+        """Retry only quick temporary problems (429, 5xx). Never timeouts or 400/401/403."""
+        if not isinstance(exc, ProviderError) or not exc.retryable:
+            return False
+        if (exc.retry_after_s or 0) > self.policy.max_retry_wait_s:
+            return False  # the provider asks for a long wait: better spent on the next model
+        return True
+
+    def _wait(self, retry_state: RetryCallState) -> float:
+        """Short wait before the retry: Retry-After if sent, else backoff + jitter, capped."""
+        exc = retry_state.outcome.exception() if retry_state.outcome else None
+        if isinstance(exc, ProviderError) and exc.retry_after_s:
+            return min(exc.retry_after_s, self.policy.max_retry_wait_s)
+        return min(float(self._backoff(retry_state)), self.policy.max_retry_wait_s)
+
+    def _on_failure(self, state: ModelState, err: ProviderError) -> None:
+        state.errors_total += 1
+        state.last_error = f"{type(err).__name__} (HTTP {err.status_code})"
+        if isinstance(err, TransientError):
+            state.consecutive_failures += 1
+            if state.consecutive_failures >= self.policy.circuit_failures:
+                state.circuit_open_until = self._clock() + self.policy.circuit_open_s
+                state.consecutive_failures = 0
+
+    def _record_tokens(self, ref: ModelRef, tokens: int, booked: int = 0) -> None:
+        """Add real usage to today's counter; book any tokens above the estimate in the TPM window."""
+        state = self._state(ref)
+        state.usage_for(self._today()).tokens += tokens
+        state.token_budget.add(tokens - booked)
+
+    def _make_response(self, completion: Completion, ref: ModelRef, task: str, started: float) -> LLMResponse:
+        chain = self.chains.get(task)  # type: ignore[call-overload]
+        return LLMResponse(
+            text=completion.text,
+            provider=ref.provider,
+            model=ref.model,
+            tokens_in=completion.tokens_in,
+            tokens_out=completion.tokens_out,
+            latency_ms=int((self._clock() - started) * 1000),
+            estimated_cost_usd=estimate_cost_usd(ref.model, completion.tokens_in, completion.tokens_out),
+            fallback_used=bool(chain) and ref.key != chain[0].key,
+        )
+
+    def _finish(
+        self,
+        trace: CallTrace,
+        span: TraceSpan,
+        started: float,
+        *,
+        response: LLMResponse | None = None,
+        error: LLMError | None = None,
+    ) -> None:
+        """One structured log line + one trace per call. No prompt text, no keys."""
+        trace.latency_ms = int((self._clock() - started) * 1000)
+        if response is not None:
+            trace.provider, trace.model = response.provider, response.model
+            trace.tokens_in, trace.tokens_out = response.tokens_in, response.tokens_out
+            trace.estimated_cost_usd = response.estimated_cost_usd
+            trace.fallback_used = response.fallback_used
+        if error is not None:
+            trace.ok = False
+            trace.errors.append(f"{type(error).__name__}: {str(error)[:300]}")
+        logger.log(
+            logging.INFO if trace.ok else logging.WARNING,
+            "llm_call %s",
+            json.dumps(trace.as_dict(), ensure_ascii=False),
+        )
+        span.finish(trace)
+
+
+async def _aclose(iterator: AsyncIterator[Any]) -> None:
+    close = getattr(iterator, "aclose", None)
+    if close is not None:
+        await close()
+
+
+def _strip_code_fence(text: str) -> str:
+    """Some models wrap JSON in ```json ... ``` even when asked not to."""
+    match = re.match(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", text, re.DOTALL)
+    return match.group(1) if match else text.strip()
+
+
+def _short_validation_error(err: ValidationError) -> str:
+    return "; ".join(f"{'.'.join(map(str, e['loc'])) or 'root'}: {e['msg']}" for e in err.errors()[:5])
+
+
+def get_llm_gateway(request: Request) -> LLMGateway:
+    """FastAPI dependency: the one shared gateway created in the app's lifespan."""
+    gateway: LLMGateway = request.app.state.llm_gateway
+    return gateway

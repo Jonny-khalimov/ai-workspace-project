@@ -9,10 +9,14 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.165.1",
+    "google-genai>=3.7.0",
+    "langfuse>=5.3.0",
+    "openai>=3.65.0",
     "psycopg-pool>=3.3.3",
     "psycopg[binary]>=3.3.9",
     "pydantic-settings>=2.16.4",
     "pyjwt[crypto]>=2.15.1",
+    "tenacity>=9.1.4",
     "uvicorn[standard]>=0.55.0",
 ]
 
@@ -24,6 +28,10 @@ dev = [
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+# Plain `uv run pytest` = fast offline tests only (no Supabase, no LLM quota).
+# A `-m ...` on the command line replaces this default (e.g. `uv run pytest -m live`).
+addopts = ["-m", "not integration and not live"]
 markers = [
     "integration: needs the local Supabase stack (run `supabase start` first)",
+    "live: calls real LLM APIs with the keys in .env (uses free-tier quota)",
 ]

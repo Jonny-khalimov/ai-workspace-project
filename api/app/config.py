@@ -1,12 +1,18 @@
 from functools import lru_cache
+from typing import Annotated, Any
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import AliasChoices, Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+# A list setting written as "a, b, c" in .env. `NoDecode` stops pydantic-settings
+# from trying to parse the value as JSON, so our validator below sees the raw string.
+type CommaList = Annotated[list[str], NoDecode]
 
 
 class Settings(BaseSettings):
     """App settings, loaded from environment variables or the `.env` file."""
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_name: str = "ai-workspace-api"
     environment: str = "local"
@@ -19,6 +25,54 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
     # Supabase puts "authenticated" in the `aud` claim of logged-in users' tokens.
     jwt_audience: str = "authenticated"
+
+    # --- LLM providers. A provider is enabled only when its key is set. ---
+    # SecretStr hides the value in repr/logs: printing settings shows '**********'.
+    gemini_api_key: SecretStr | None = None
+    groq_api_key: SecretStr | None = None
+    openrouter_api_key: SecretStr | None = None
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+
+    # Comma-separated model IDs. Order = priority (first is tried first).
+    gemini_model: CommaList = []
+    groq_model: CommaList = []
+    openrouter_model: CommaList = []
+    gemini_embedding_model: str = "gemini-embedding-001"
+    embedding_dim: int = 768
+
+    # Fail fast and fall back: we have several models, so waiting on a slow one is worse.
+    llm_timeout_s: float = 30.0  # per model call (generate / json / embed batch)
+    llm_stream_first_token_timeout_s: float = 15.0  # stream: give up on a model with no first token
+    llm_request_deadline_s: float = 60.0  # total time budget for one gateway request
+    llm_max_attempts: int = 2  # per model: 1 try + 1 short retry (429/5xx only, never timeouts)
+
+    # --- Langfuse tracing (optional; no keys = no-op) ---
+    langfuse_public_key: SecretStr | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_host: str | None = Field(
+        default=None, validation_alias=AliasChoices("LANGFUSE_HOST", "LANGFUSE_BASE_URL")
+    )
+
+    @field_validator("gemini_model", "groq_model", "openrouter_model", mode="before")
+    @classmethod
+    def split_comma_list(cls, value: Any) -> Any:
+        """Accept "a, b,c" (and still accept a real list)."""
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        return value
+
+    @field_validator(
+        "gemini_api_key", "groq_api_key", "openrouter_api_key",
+        "langfuse_public_key", "langfuse_secret_key",
+        mode="before",
+    )
+    @classmethod
+    def empty_key_is_none(cls, value: Any) -> Any:
+        """`GROQ_API_KEY=` (empty) means "not configured"."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @property
     def jwt_issuer(self) -> str:

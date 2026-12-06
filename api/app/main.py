@@ -1,3 +1,4 @@
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -6,22 +7,32 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
+from app.dev_llm import router as dev_llm_router
 from app.me import router as me_router
 from core.db import create_pool
+from core.llm.gateway import LLMGateway
 
 settings = get_settings()
+logging.basicConfig(level=logging.INFO)
+# HTTP client libraries log every request URL at INFO; keep them quiet.
+for noisy in ("httpx", "httpx2", "google_genai", "openai"):
+    logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Open the database pool on startup, close it on shutdown."""
+    """Create shared resources on startup, close them on shutdown."""
+    # Built first: a broken LLM config (e.g. empty task chain) fails startup with a clear error.
+    llm_gateway = LLMGateway.from_settings(settings)
     pool = create_pool(settings.database_url)
     await pool.open(wait=True, timeout=10)  # fail fast if the DB is down
     app.state.db_pool = pool
+    app.state.llm_gateway = llm_gateway  # one shared instance; see get_llm_gateway
     try:
         yield
     finally:
         await pool.close()
+        await llm_gateway.aclose()
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
@@ -35,6 +46,8 @@ app.add_middleware(
 )
 
 app.include_router(me_router)
+if settings.environment == "local":
+    app.include_router(dev_llm_router)  # developer tools, never mounted outside local
 
 
 @app.get("/health")

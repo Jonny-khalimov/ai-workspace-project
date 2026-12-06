@@ -1,0 +1,132 @@
+"""Tracing for LLM calls: Langfuse when keys exist, otherwise a no-op.
+
+Privacy: we send metadata (task, model, tokens, latency, cost, errors) and the
+prompt SIZE, never the prompt or answer text and never keys.
+"""
+
+import logging
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from app.config import Settings
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class CallTrace:
+    """Everything we record about one gateway call (which may try several models)."""
+
+    task: str
+    operation: str  # generate | stream | json | embed
+    input_chars: int
+    provider: str | None = None
+    model: str | None = None
+    tokens_in: int = 0
+    tokens_out: int = 0
+    latency_ms: int = 0
+    estimated_cost_usd: float = 0.0
+    retries: int = 0
+    fallback_used: bool = False
+    attempted: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    ok: bool = True
+
+    def as_dict(self) -> dict[str, Any]:
+        return self.__dict__.copy()
+
+
+class TraceSpan(Protocol):
+    def finish(self, trace: CallTrace) -> None: ...
+
+
+class Tracer(Protocol):
+    enabled: bool
+
+    def start(self, trace: CallTrace) -> TraceSpan:
+        """Called when a gateway call begins; `finish` is called when it ends."""
+        ...
+
+    def flush(self) -> None: ...
+
+
+class _NoopSpan:
+    def finish(self, trace: CallTrace) -> None:
+        pass
+
+
+class NoopTracer:
+    enabled = False
+
+    def start(self, trace: CallTrace) -> TraceSpan:
+        return _NoopSpan()
+
+    def flush(self) -> None:
+        pass
+
+
+class _LangfuseSpan:
+    def __init__(self, observation: Any) -> None:
+        self._observation = observation
+
+    def finish(self, trace: CallTrace) -> None:
+        if self._observation is None:
+            return
+        try:
+            self._observation.update(
+                model=trace.model,
+                usage_details={"input": trace.tokens_in, "output": trace.tokens_out},
+                cost_details={"total": trace.estimated_cost_usd},
+                metadata={
+                    "task": trace.task,
+                    "provider": trace.provider,
+                    "latency_ms": trace.latency_ms,
+                    "retries": trace.retries,
+                    "fallback_used": trace.fallback_used,
+                    "attempted": trace.attempted,
+                    "errors": trace.errors,
+                },
+                level="DEFAULT" if trace.ok else "ERROR",
+                status_message="; ".join(trace.errors)[:500] or None,
+            )
+            self._observation.end()
+        except Exception:  # noqa: BLE001  (tracing must never break a request)
+            logger.warning("langfuse_trace_failed", exc_info=True)
+
+
+class LangfuseTracer:
+    enabled = True
+
+    def __init__(self, public_key: str, secret_key: str, host: str | None) -> None:
+        from langfuse import Langfuse  # imported lazily: not needed when tracing is off
+
+        self._client = Langfuse(public_key=public_key, secret_key=secret_key, base_url=host)
+
+    def start(self, trace: CallTrace) -> TraceSpan:
+        try:
+            observation = self._client.start_observation(
+                name=f"llm.{trace.operation}.{trace.task}",
+                as_type="generation",
+                input={"input_chars": trace.input_chars},  # size only, never the prompt
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning("langfuse_trace_failed", exc_info=True)
+            observation = None
+        return _LangfuseSpan(observation)
+
+    def flush(self) -> None:
+        try:
+            self._client.flush()
+        except Exception:  # noqa: BLE001
+            logger.warning("langfuse_flush_failed", exc_info=True)
+
+
+def create_tracer(settings: Settings) -> Tracer:
+    """Langfuse if both keys are set, otherwise no-op."""
+    if settings.langfuse_public_key and settings.langfuse_secret_key:
+        return LangfuseTracer(
+            settings.langfuse_public_key.get_secret_value(),
+            settings.langfuse_secret_key.get_secret_value(),
+            settings.langfuse_host,
+        )
+    return NoopTracer()

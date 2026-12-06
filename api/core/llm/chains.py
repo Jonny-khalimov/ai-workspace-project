@@ -1,0 +1,76 @@
+"""Task chains: for each kind of task, the ordered list of models to try."""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import get_args
+
+from core.llm.catalog import ModelSpec, get_spec, is_lite
+from core.llm.errors import LLMConfigError
+from core.llm.types import Task
+
+GEMINI = "gemini"
+GROQ = "groq"
+OPENROUTER = "openrouter"
+
+TASKS: tuple[Task, ...] = get_args(Task.__value__)
+
+
+@dataclass(frozen=True)
+class ModelRef:
+    """One concrete model at one provider, e.g. groq:openai/gpt-oss-120b."""
+
+    provider: str
+    model: str
+    spec: ModelSpec
+
+    @property
+    def key(self) -> str:
+        return f"{self.provider}:{self.model}"
+
+
+def _dedupe(refs: list[ModelRef]) -> list[ModelRef]:
+    seen: set[str] = set()
+    result: list[ModelRef] = []
+    for ref in refs:
+        if ref.key not in seen:
+            seen.add(ref.key)
+            result.append(ref)
+    return result
+
+
+def build_chains(models: Mapping[str, Sequence[str]]) -> dict[Task, list[ModelRef]]:
+    """Build chains from the ENABLED providers' model lists (order = priority).
+
+    answer: GEMINI[0] -> GROQ[0] -> rest of GEMINI -> rest of GROQ -> OPENROUTER
+    fast:   GROQ[last] -> Gemini lite models -> GROQ[0] -> OPENROUTER
+    json:   GEMINI[0] -> GROQ[0] -> rest of GEMINI
+    vision: GEMINI only
+    """
+
+    def refs(provider: str) -> list[ModelRef]:
+        return [ModelRef(provider, m, get_spec(m)) for m in models.get(provider, [])]
+
+    gemini, groq, openrouter = refs(GEMINI), refs(GROQ), refs(OPENROUTER)
+    chains: dict[Task, list[ModelRef]] = {
+        "answer": gemini[:1] + groq[:1] + gemini[1:] + groq[1:] + openrouter,
+        "fast": groq[-1:] + [r for r in gemini if is_lite(r.model)] + groq[:1] + openrouter,
+        "json": gemini[:1] + groq[:1] + gemini[1:],
+        "vision": list(gemini),
+    }
+    return {task: _dedupe(chain) for task, chain in chains.items()}
+
+
+def validate_chains(chains: Mapping[Task, Sequence[ModelRef]], providers: Sequence[str]) -> None:
+    """Fail at startup (not at the first user request) if the config is broken."""
+    for task in TASKS:
+        chain = chains.get(task, [])
+        if not chain:
+            raise LLMConfigError(
+                f"Task chain '{task}' is empty. Check the API keys and model lists "
+                "(GEMINI_API_KEY / GEMINI_MODEL, GROQ_API_KEY / GROQ_MODEL) in api/.env."
+            )
+        for ref in chain:
+            if ref.provider not in providers:
+                raise LLMConfigError(
+                    f"Task chain '{task}' uses unknown provider '{ref.provider}'. Known: {sorted(providers)}"
+                )
