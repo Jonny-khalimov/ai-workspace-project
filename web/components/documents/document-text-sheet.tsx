@@ -1,11 +1,14 @@
 "use client";
 
 import { TriangleAlert } from "lucide-react";
-import { useEffect, useState } from "react";
 
+import { ChunkList } from "@/components/documents/chunk-list";
+import { MarkdownTable } from "@/components/documents/markdown-table";
+import { useDocumentData } from "@/components/documents/use-document-data";
 import { Badge } from "@/components/ui/badge";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { type Block, type DocumentItem, getDocumentText, type ParsedDocument, parseMarkdownTable } from "@/lib/documents";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { type Block, type DocumentItem, getDocumentChunks, getDocumentText } from "@/lib/documents";
 
 type Props = {
   document: DocumentItem | null;
@@ -13,30 +16,10 @@ type Props = {
   onClose: () => void;
 };
 
-type State = { status: "loading" } | { status: "error"; message: string } | { status: "ok"; parsed: ParsedDocument };
-type Loaded = { documentId: string } & State;
-
 export function DocumentTextSheet({ document, getToken, onClose }: Props) {
-  // The result is remembered per document id; for any other document we are "loading".
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const state: State = loaded && loaded.documentId === document?.id ? loaded : { status: "loading" };
-
-  useEffect(() => {
-    if (!document) return;
-    let cancelled = false;
-    const documentId = document.id;
-    getToken()
-      .then((token) => getDocumentText(token, documentId))
-      .then((parsed) => !cancelled && setLoaded({ documentId, status: "ok", parsed }))
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setLoaded({ documentId, status: "error", message: err instanceof Error ? err.message : "Failed to load." });
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [document, getToken]);
+  const documentId = document?.id ?? null;
+  const text = useDocumentData(documentId, getDocumentText, getToken);
+  const chunks = useDocumentData(documentId, getDocumentChunks, getToken);
 
   return (
     <Sheet open={document !== null} onOpenChange={(open) => !open && onClose()}>
@@ -44,29 +27,46 @@ export function DocumentTextSheet({ document, getToken, onClose }: Props) {
         <SheetHeader className="border-b">
           <SheetTitle className="pr-8">{document?.title}</SheetTitle>
           <SheetDescription>
-            {state.status === "ok"
-              ? `${state.parsed.file_type.toUpperCase()} · ${state.parsed.blocks.length} blocks` +
-                (state.parsed.page_count ? ` · ${state.parsed.page_count} pages` : "")
+            {text.status === "ok"
+              ? `${text.data.file_type.toUpperCase()} · ${text.data.blocks.length} blocks` +
+                (text.data.page_count ? ` · ${text.data.page_count} pages` : "") +
+                (document?.chunk_count != null ? ` · ${document.chunk_count} chunks` : "")
               : "Extracted text"}
           </SheetDescription>
         </SheetHeader>
-        <div className="flex-1 overflow-y-auto p-4">
-          {state.status === "loading" && <p className="text-sm text-muted-foreground">Loading…</p>}
-          {state.status === "error" && <p className="text-sm text-destructive">{state.message}</p>}
-          {state.status === "ok" && (
-            <div className="flex flex-col gap-3">
-              {state.parsed.warnings.map((w) => (
-                <p key={w} className="flex gap-2 rounded-lg bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-400">
-                  <TriangleAlert className="size-4 shrink-0" />
-                  {w}
-                </p>
-              ))}
-              {state.parsed.blocks.map((block) => (
-                <BlockView key={block.order} block={block} />
-              ))}
-            </div>
-          )}
-        </div>
+
+        <Tabs defaultValue="text" className="min-h-0 flex-1 gap-0">
+          <TabsList className="mx-4 mt-3">
+            <TabsTrigger value="text">Extracted text</TabsTrigger>
+            <TabsTrigger value="chunks">
+              Chunks{chunks.status === "ok" ? ` (${chunks.data.length})` : ""}
+            </TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="text" className="overflow-y-auto p-4">
+            {text.status === "loading" && <p className="text-sm text-muted-foreground">Loading…</p>}
+            {text.status === "error" && <p className="text-sm text-destructive">{text.message}</p>}
+            {text.status === "ok" && (
+              <div className="flex flex-col gap-3">
+                {text.data.warnings.map((w) => (
+                  <p key={w} className="flex gap-2 rounded-lg bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-400">
+                    <TriangleAlert className="size-4 shrink-0" />
+                    {w}
+                  </p>
+                ))}
+                {text.data.blocks.map((block) => (
+                  <BlockView key={block.order} block={block} />
+                ))}
+              </div>
+            )}
+          </TabsContent>
+
+          <TabsContent value="chunks" className="overflow-y-auto p-4">
+            {chunks.status === "loading" && <p className="text-sm text-muted-foreground">Loading…</p>}
+            {chunks.status === "error" && <p className="text-sm text-destructive">{chunks.message}</p>}
+            {chunks.status === "ok" && <ChunkList chunks={chunks.data} />}
+          </TabsContent>
+        </Tabs>
       </SheetContent>
     </Sheet>
   );
@@ -91,37 +91,6 @@ function BlockView({ block }: { block: Block }) {
           <p className="mt-0.5 hidden text-xs text-muted-foreground group-hover:block">§ {block.section_title}</p>
         )}
       </div>
-    </div>
-  );
-}
-
-function MarkdownTable({ markdown }: { markdown: string }) {
-  const [header, ...rows] = parseMarkdownTable(markdown);
-  if (!header) return null;
-  return (
-    <div className="overflow-x-auto rounded-lg border">
-      <table className="w-full text-xs">
-        <thead className="bg-muted">
-          <tr>
-            {header.map((cell, i) => (
-              <th key={i} className="px-2 py-1.5 text-left font-medium">
-                {cell}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, r) => (
-            <tr key={r} className="border-t">
-              {row.map((cell, c) => (
-                <td key={c} className="px-2 py-1.5 align-top">
-                  {cell}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
     </div>
   );
 }

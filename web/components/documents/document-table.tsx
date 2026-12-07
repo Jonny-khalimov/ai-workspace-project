@@ -31,6 +31,8 @@ const STAGE_LABEL: Record<string, string> = {
   downloading: "Downloading",
   parsing: "Extracting text",
   saving: "Saving",
+  chunking: "Chunking",
+  saving_chunks: "Saving chunks",
 };
 
 const dateFormat = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" });
@@ -72,6 +74,7 @@ export function DocumentTable({ documents, onView, onReprocess, onDelete }: Prop
           <TableRow>
             <TableHead>Title</TableHead>
             <TableHead>Size</TableHead>
+            <TableHead>Chunks</TableHead>
             <TableHead>Uploaded by</TableHead>
             <TableHead>Date</TableHead>
             <TableHead>Status</TableHead>
@@ -93,6 +96,7 @@ export function DocumentTable({ documents, onView, onReprocess, onDelete }: Prop
                   </div>
                 </TableCell>
                 <TableCell className="text-muted-foreground">{formatSize(doc.file_size)}</TableCell>
+                <TableCell className="text-muted-foreground tabular-nums">{doc.chunk_count ?? "-"}</TableCell>
                 <TableCell className="text-muted-foreground">{doc.uploaded_by_name ?? "-"}</TableCell>
                 <TableCell className="text-muted-foreground">{dateFormat.format(new Date(doc.created_at))}</TableCell>
                 <TableCell className="max-w-64">
@@ -101,7 +105,7 @@ export function DocumentTable({ documents, onView, onReprocess, onDelete }: Prop
                 <TableCell>
                   <div className="flex justify-end gap-1">
                     <Button variant="outline" size="sm" disabled={doc.status !== "ready"} onClick={() => onView(doc)}>
-                      View text
+                      Open
                     </Button>
                     <Button
                       variant="ghost"

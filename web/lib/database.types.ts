@@ -45,14 +45,14 @@ isOneToOne: false
                   ]
                 },"chunks": {
                   Row: {
-                    "chunk_index": number,"content": string,"content_morphs": string | null,"created_at": string,"document_id": string,"embedding": string | null,"id": string,"metadata": NonNullable<Json>,"org_id": string,"page_number": number | null,"section_title": string | null,"team_id": string,"tsv": unknown
+                    "char_count": number | null,"chunk_index": number,"chunk_type": string,"content": string,"content_morphs": string | null,"created_at": string,"document_id": string,"embedding": string | null,"heading_path": (string)[],"id": string,"metadata": NonNullable<Json>,"org_id": string,"page_end": number | null,"page_start": number | null,"section_title": string | null,"team_id": string,"token_estimate": number | null,"tsv": unknown
                   }
                   ComputedFields: never
                   Insert: {
-                    "chunk_index": number,"content": string,"content_morphs"?: string | null,"created_at"?: string,"document_id": string,"embedding"?: string | null,"id"?: string,"metadata"?: NonNullable<Json>,"org_id": string,"page_number"?: number | null,"section_title"?: string | null,"team_id": string,"tsv"?: never
+                    "char_count"?: number | null,"chunk_index": number,"chunk_type"?: string,"content": string,"content_morphs"?: string | null,"created_at"?: string,"document_id": string,"embedding"?: string | null,"heading_path"?: (string)[],"id"?: string,"metadata"?: NonNullable<Json>,"org_id": string,"page_end"?: number | null,"page_start"?: number | null,"section_title"?: string | null,"team_id": string,"token_estimate"?: number | null,"tsv"?: never
                   }
                   Update: {
-                    "chunk_index"?: number,"content"?: string,"content_morphs"?: string | null,"created_at"?: string,"document_id"?: string,"embedding"?: string | null,"id"?: string,"metadata"?: NonNullable<Json>,"org_id"?: string,"page_number"?: number | null,"section_title"?: string | null,"team_id"?: string,"tsv"?: never
+                    "char_count"?: number | null,"chunk_index"?: number,"chunk_type"?: string,"content"?: string,"content_morphs"?: string | null,"created_at"?: string,"document_id"?: string,"embedding"?: string | null,"heading_path"?: (string)[],"id"?: string,"metadata"?: NonNullable<Json>,"org_id"?: string,"page_end"?: number | null,"page_start"?: number | null,"section_title"?: string | null,"team_id"?: string,"token_estimate"?: number | null,"tsv"?: never
                   }
                   Relationships: [
                     {
@@ -97,14 +97,14 @@ isOneToOne: false
                   ]
                 },"documents": {
                   Row: {
-                    "checksum": string | null,"created_at": string,"error_message": string | null,"file_path": string | null,"file_size": number | null,"file_type": string | null,"id": string,"mime_type": string | null,"org_id": string,"page_count": number | null,"parsed_path": string | null,"processing_stage": string | null,"status": string,"team_id": string,"title": string,"updated_at": string,"uploaded_by": string | null
+                    "checksum": string | null,"chunk_count": number | null,"created_at": string,"error_message": string | null,"file_path": string | null,"file_size": number | null,"file_type": string | null,"id": string,"mime_type": string | null,"org_id": string,"page_count": number | null,"parsed_path": string | null,"processing_stage": string | null,"status": string,"team_id": string,"title": string,"updated_at": string,"uploaded_by": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "checksum"?: string | null,"created_at"?: string,"error_message"?: string | null,"file_path"?: string | null,"file_size"?: number | null,"file_type"?: string | null,"id"?: string,"mime_type"?: string | null,"org_id": string,"page_count"?: number | null,"parsed_path"?: string | null,"processing_stage"?: string | null,"status"?: string,"team_id": string,"title": string,"updated_at"?: string,"uploaded_by"?: string | null
+                    "checksum"?: string | null,"chunk_count"?: number | null,"created_at"?: string,"error_message"?: string | null,"file_path"?: string | null,"file_size"?: number | null,"file_type"?: string | null,"id"?: string,"mime_type"?: string | null,"org_id": string,"page_count"?: number | null,"parsed_path"?: string | null,"processing_stage"?: string | null,"status"?: string,"team_id": string,"title": string,"updated_at"?: string,"uploaded_by"?: string | null
                   }
                   Update: {
-                    "checksum"?: string | null,"created_at"?: string,"error_message"?: string | null,"file_path"?: string | null,"file_size"?: number | null,"file_type"?: string | null,"id"?: string,"mime_type"?: string | null,"org_id"?: string,"page_count"?: number | null,"parsed_path"?: string | null,"processing_stage"?: string | null,"status"?: string,"team_id"?: string,"title"?: string,"updated_at"?: string,"uploaded_by"?: string | null
+                    "checksum"?: string | null,"chunk_count"?: number | null,"created_at"?: string,"error_message"?: string | null,"file_path"?: string | null,"file_size"?: number | null,"file_type"?: string | null,"id"?: string,"mime_type"?: string | null,"org_id"?: string,"page_count"?: number | null,"parsed_path"?: string | null,"processing_stage"?: string | null,"status"?: string,"team_id"?: string,"title"?: string,"updated_at"?: string,"uploaded_by"?: string | null
                   }
                   Relationships: [
                     {

@@ -10,7 +10,7 @@ export type FileType = (typeof ALLOWED_TYPES)[number];
 export const MAX_UPLOAD_MB = 20;
 
 export type DocumentStatus = "uploading" | "processing" | "ready" | "failed";
-export type ProcessingStage = "uploading" | "downloading" | "parsing" | "saving";
+export type ProcessingStage = "uploading" | "downloading" | "parsing" | "saving" | "chunking" | "saving_chunks";
 
 export type DocumentItem = {
   id: string;
@@ -22,6 +22,7 @@ export type DocumentItem = {
   processing_stage: ProcessingStage | null;
   error_message: string | null;
   page_count: number | null;
+  chunk_count: number | null;
   uploaded_by_name: string | null;
   created_at: string;
 };
@@ -41,6 +42,21 @@ export type ParsedDocument = {
   page_count: number | null;
   blocks: Block[];
   warnings: string[];
+};
+
+export type ChunkItem = {
+  id: string;
+  chunk_index: number;
+  chunk_type: "text" | "table";
+  content: string;
+  heading_path: string[];
+  page_start: number | null;
+  page_end: number | null;
+  char_count: number | null;
+  token_estimate: number | null;
+  block_orders: number[];
+  overlap_chars: number; // leading characters repeated from the previous chunk
+  context: string | null; // tables: caption / sentence before the table (not part of content)
 };
 
 export class ApiError extends Error {
@@ -79,6 +95,9 @@ export const listDocuments = (token: string, teamId: string) =>
 
 export const getDocumentText = (token: string, id: string) =>
   request<ParsedDocument>(token, `/documents/${id}/text`);
+
+export const getDocumentChunks = (token: string, id: string) =>
+  request<ChunkItem[]>(token, `/documents/${id}/chunks`);
 
 export const reprocessDocument = (token: string, id: string) =>
   request<DocumentItem>(token, `/documents/${id}/reprocess`, { method: "POST" });
