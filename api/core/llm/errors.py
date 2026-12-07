@@ -89,7 +89,15 @@ class AllProvidersBusyError(AllModelsFailedError):
 
 
 class EmbeddingError(LLMError):
-    """Embedding failed. There is no fallback: vectors from different models are not comparable."""
+    """Embedding failed. There is no fallback: vectors from different models are not comparable.
+
+    `quota=True` when the cause is a rate limit or a used-up (daily) quota: trying again
+    later will work, so callers can show "paused, try later" instead of "failed".
+    """
+
+    def __init__(self, message: str, *, quota: bool = False) -> None:
+        super().__init__(message)
+        self.quota = quota
 
 
 class JSONOutputError(LLMError):

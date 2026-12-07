@@ -10,7 +10,16 @@ export type FileType = (typeof ALLOWED_TYPES)[number];
 export const MAX_UPLOAD_MB = 20;
 
 export type DocumentStatus = "uploading" | "processing" | "ready" | "failed";
-export type ProcessingStage = "uploading" | "downloading" | "parsing" | "saving" | "chunking" | "saving_chunks";
+export type ProcessingStage =
+  | "uploading"
+  | "downloading"
+  | "parsing"
+  | "saving"
+  | "chunking"
+  | "saving_chunks"
+  | "indexing_keywords";
+/** Runs after the document is ready (keyword search already works). */
+export type EmbeddingStatus = "pending" | "embedding" | "done" | "partial" | "failed";
 
 export type DocumentItem = {
   id: string;
@@ -23,6 +32,9 @@ export type DocumentItem = {
   error_message: string | null;
   page_count: number | null;
   chunk_count: number | null;
+  embedding_status: EmbeddingStatus;
+  embedded_chunks: number; // chunks with a vector: "AI index 12/19"
+  embedding_error: string | null;
   uploaded_by_name: string | null;
   created_at: string;
 };
@@ -57,6 +69,7 @@ export type ChunkItem = {
   block_orders: number[];
   overlap_chars: number; // leading characters repeated from the previous chunk
   context: string | null; // tables: caption / sentence before the table (not part of content)
+  search_terms: string | null; // Kiwi terms in the keyword index (content_morphs)
 };
 
 export class ApiError extends Error {
@@ -101,6 +114,10 @@ export const getDocumentChunks = (token: string, id: string) =>
 
 export const reprocessDocument = (token: string, id: string) =>
   request<DocumentItem>(token, `/documents/${id}/reprocess`, { method: "POST" });
+
+/** Resume / retry embedding: only chunks without a vector are embedded. */
+export const embedDocument = (token: string, id: string) =>
+  request<DocumentItem>(token, `/documents/${id}/embed`, { method: "POST" });
 
 export const deleteDocument = (token: string, id: string) =>
   request<void>(token, `/documents/${id}`, { method: "DELETE" });

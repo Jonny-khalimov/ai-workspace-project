@@ -276,7 +276,7 @@ async def test_embed_batch_waits_for_tpm_budget() -> None:
     embed_spec = ModelSpec(max_context_tokens=10_000, supports_embeddings=True, tokens_per_minute=1000)
     a = FakeProvider("a")
     gateway, clock = make_gateway({"a": a}, [ref("a", "m1")], embedding=ref("a", "emb", embed_spec))
-    texts = ["가" * 1200] * 3  # ~600 tokens each (estimate: 2 chars per token)
+    texts = ["가" * 600] * 3  # ~600 tokens each (estimate: 1 token per Hangul syllable)
 
     result = await gateway.embed(texts)
 
@@ -289,7 +289,7 @@ async def test_chat_falls_back_when_tpm_budget_full() -> None:
     small_tpm = ModelSpec(max_context_tokens=100_000, tokens_per_minute=500)
     a, b = FakeProvider("a"), FakeProvider("b")
     gateway, clock = make_gateway({"a": a, "b": b}, [ref("a", "m1", small_tpm), ref("b", "m2")])
-    prompt = [ChatMessage(role="user", content="가" * 800)]  # ~400 tokens
+    prompt = [ChatMessage(role="user", content="가" * 400)]  # ~400 tokens
     assert (await gateway.generate(prompt)).provider == "a"
     # The 2nd call would need a ~60s wait for model a: chat does not wait that long, it falls back.
     assert (await gateway.generate(prompt)).provider == "b"

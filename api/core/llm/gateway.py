@@ -49,6 +49,7 @@ from core.llm.providers.gemini import GeminiProvider
 from core.llm.providers.openai_compatible import OpenAICompatibleProvider
 from core.llm.types import ChatMessage, Completion, EmbeddingResult, EmbedTask, JSONResult, LLMResponse, StreamChunk, Task
 from core.observability.tracing import CallTrace, NoopTracer, Tracer, TraceSpan, create_tracer
+from core.tokens import estimate_tokens
 
 logger = logging.getLogger("core.llm")
 
@@ -87,15 +88,6 @@ class Needs:
 
 class LocalLimitError(LLMError):
     """Our own rate limiter says this model is busy for too long."""
-
-
-def estimate_tokens(text: str) -> int:
-    """Rough estimate: ~2 characters per token (Korean is denser than English).
-
-    Only used to skip models whose context window is clearly too small and for
-    daily token caps, so a rough number is enough.
-    """
-    return math.ceil(len(text) / 2)
 
 
 def _messages_chars(messages: Sequence[ChatMessage]) -> int:
@@ -355,11 +347,14 @@ class LLMGateway:
 
         vectors: list[list[float]] = []
         try:
-            for batch in self._embed_batches(texts, ref.spec.tokens_per_minute):
+            for batch in self.embed_batches(texts):
                 batch_tokens = sum(estimate_tokens(t) for t in batch)
                 skip = self._skip_reason(ref, Needs())
                 if skip:
-                    raise EmbeddingError(f"Embedding model {ref.model} is unavailable ({skip}). There is no fallback.")
+                    raise EmbeddingError(
+                        f"Embedding model {ref.model} is unavailable ({skip}). There is no fallback.",
+                        quota="cooldown" in skip or "daily" in skip,
+                    )
                 try:
                     # If this batch would exceed this minute's token budget, it WAITS (no fallback).
                     batch_vectors = await self._call_model(
@@ -370,7 +365,8 @@ class LLMGateway:
                         max_wait_s=self.policy.max_embed_wait_s,
                     )
                 except (ProviderError, LocalLimitError, NotSupported) as err:
-                    raise EmbeddingError(f"Embedding with {ref.model} failed: {err}") from err
+                    quota = isinstance(err, (RateLimitedError, LocalLimitError))
+                    raise EmbeddingError(f"Embedding with {ref.model} failed: {err}", quota=quota) from err
                 vectors.extend(batch_vectors)
             for vector in vectors:
                 if len(vector) != self.embedding_dim:
@@ -385,9 +381,13 @@ class LLMGateway:
         self._finish(trace, span, started, response=response)
         return EmbeddingResult(vectors=vectors, model=ref.model, dim=self.embedding_dim)
 
-    def _embed_batches(self, texts: Sequence[str], tpm: int | None) -> list[list[str]]:
+    def embed_batches(self, texts: Sequence[str]) -> list[list[str]]:
         """Split texts into batches of at most `embed_batch_size` texts AND at most
-        `tpm` estimated tokens, so every batch can fit into one minute's budget."""
+        `tpm` estimated tokens, so every batch can fit into one minute's budget.
+
+        Public so callers can embed (and SAVE) one batch at a time: if batch 3 fails,
+        batches 1-2 are already stored (resumable embedding)."""
+        tpm = self.embedding.spec.tokens_per_minute if self.embedding else None
         batches: list[list[str]] = []
         current: list[str] = []
         current_tokens = 0

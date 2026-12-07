@@ -7,7 +7,7 @@ from uuid import UUID
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.config import Settings, get_settings
 
@@ -23,6 +23,9 @@ class CurrentUser(BaseModel):
     email: str | None
     # The verified token claims; passed to Postgres so RLS knows who is asking.
     claims: dict[str, Any]
+    # The raw token, forwarded to Supabase Storage so Storage RLS also sees this user.
+    # repr=False: never printed in logs or error messages.
+    access_token: str = Field(default="", repr=False)
 
 
 @lru_cache
@@ -75,4 +78,4 @@ def get_current_user(
     except (jwt.PyJWTError, ValueError) as exc:
         raise _unauthorized("Invalid token") from exc
 
-    return CurrentUser(user_id=user_id, email=claims.get("email"), claims=claims)
+    return CurrentUser(user_id=user_id, email=claims.get("email"), claims=claims, access_token=token)

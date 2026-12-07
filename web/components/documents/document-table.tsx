@@ -1,6 +1,6 @@
 "use client";
 
-import { FileSpreadsheet, FileText, Loader2, RefreshCw, Trash2 } from "lucide-react";
+import { FileSpreadsheet, FileText, Loader2, RefreshCw, RotateCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -33,6 +33,7 @@ const STAGE_LABEL: Record<string, string> = {
   saving: "Saving",
   chunking: "Chunking",
   saving_chunks: "Saving chunks",
+  indexing_keywords: "Indexing keywords",
 };
 
 const dateFormat = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" });
@@ -41,10 +42,11 @@ type Props = {
   documents: DocumentItem[];
   onView: (doc: DocumentItem) => void;
   onReprocess: (doc: DocumentItem) => Promise<void>;
+  onRetryIndexing: (doc: DocumentItem) => Promise<void>;
   onDelete: (doc: DocumentItem) => Promise<void>;
 };
 
-export function DocumentTable({ documents, onView, onReprocess, onDelete }: Props) {
+export function DocumentTable({ documents, onView, onReprocess, onRetryIndexing, onDelete }: Props) {
   const [confirming, setConfirming] = useState<DocumentItem | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -100,7 +102,7 @@ export function DocumentTable({ documents, onView, onReprocess, onDelete }: Prop
                 <TableCell className="text-muted-foreground">{doc.uploaded_by_name ?? "-"}</TableCell>
                 <TableCell className="text-muted-foreground">{dateFormat.format(new Date(doc.created_at))}</TableCell>
                 <TableCell className="max-w-64">
-                  <StatusBadge doc={doc} />
+                  <StatusBadge doc={doc} onRetryIndexing={onRetryIndexing} />
                 </TableCell>
                 <TableCell>
                   <div className="flex justify-end gap-1">
@@ -112,7 +114,9 @@ export function DocumentTable({ documents, onView, onReprocess, onDelete }: Prop
                       size="icon-sm"
                       aria-label="Reprocess"
                       title="Reprocess"
-                      disabled={doc.status === "processing" || doc.status === "uploading"}
+                      disabled={
+                        doc.status === "processing" || doc.status === "uploading" || doc.embedding_status === "embedding"
+                      }
                       onClick={() => void onReprocess(doc)}
                     >
                       <RefreshCw />
@@ -158,9 +162,15 @@ export function DocumentTable({ documents, onView, onReprocess, onDelete }: Prop
   );
 }
 
-function StatusBadge({ doc }: { doc: DocumentItem }) {
+function StatusBadge({
+  doc,
+  onRetryIndexing,
+}: {
+  doc: DocumentItem;
+  onRetryIndexing: (doc: DocumentItem) => Promise<void>;
+}) {
   if (doc.status === "ready") {
-    return <Badge variant="secondary">Ready</Badge>;
+    return <IndexBadge doc={doc} onRetryIndexing={onRetryIndexing} />;
   }
   if (doc.status === "failed") {
     return (
@@ -176,5 +186,63 @@ function StatusBadge({ doc }: { doc: DocumentItem }) {
       <Loader2 className="size-3 animate-spin" />
       {doc.status === "uploading" ? "Uploading" : stage}
     </Badge>
+  );
+}
+
+/**
+ * A ready document is searchable by keyword right away; the AI (vector) index follows.
+ * "Fully indexed" = every chunk has an embedding. Otherwise "Keyword ready" + progress.
+ */
+function IndexBadge({ doc, onRetryIndexing }: { doc: DocumentItem; onRetryIndexing: (doc: DocumentItem) => Promise<void> }) {
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const total = doc.chunk_count ?? 0;
+  const progress = `AI index ${doc.embedded_chunks}/${total}`;
+
+  if (doc.embedding_status === "done") {
+    return (
+      <Badge variant="secondary" title={progress}>
+        Fully indexed
+      </Badge>
+    );
+  }
+  if (doc.embedding_status === "embedding") {
+    return (
+      <div className="flex flex-col items-start gap-1">
+        <Badge variant="outline">Keyword ready</Badge>
+        <span className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
+          <Loader2 className="size-3 animate-spin" />
+          {progress}
+        </span>
+      </div>
+    );
+  }
+  // pending (not started), partial (quota ran out halfway) or failed (nothing embedded)
+  const warn = doc.embedding_status === "partial" || doc.embedding_status === "failed";
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <Badge variant="outline">Keyword ready</Badge>
+      <span className={cn("text-xs tabular-nums", warn ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground")}>
+        {progress}
+      </span>
+      {doc.embedding_error && <span className="text-xs whitespace-normal text-muted-foreground">{doc.embedding_error}</span>}
+      {retryError && <span className="text-xs whitespace-normal text-destructive">{retryError}</span>}
+      <Button
+        variant="link"
+        size="sm"
+        className="h-auto gap-1 p-0 text-xs"
+        disabled={retrying}
+        onClick={() => {
+          setRetrying(true);
+          setRetryError(null);
+          onRetryIndexing(doc)
+            .catch((err: unknown) => setRetryError(err instanceof Error ? err.message : "Could not start indexing."))
+            .finally(() => setRetrying(false));
+        }}
+      >
+        <RotateCw className={cn("size-3", retrying && "animate-spin")} />
+        Retry indexing
+      </Button>
+    </div>
   );
 }

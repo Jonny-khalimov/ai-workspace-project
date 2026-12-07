@@ -1,0 +1,14 @@
+# Domain words Kiwi must keep as ONE noun (one per line, `#` starts a comment).
+# Optional second column: the Kiwi tag (default NNP).
+#
+# Each word is still indexed together WITH its parts (연차휴가 -> 연차휴가, 연차, 휴가),
+# so searching for the whole word or for one part both find it. See core/retrieval/korean.py.
+연차휴가
+유급휴가
+취업규칙
+경조사
+경조사휴가
+근로자
+근로계약
+법인카드
+출장신청서

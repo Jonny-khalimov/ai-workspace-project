@@ -10,12 +10,20 @@ requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.165.1",
     "google-genai>=3.7.0",
+    "httpx>=0.29.0",
+    "kiwipiepy>=0.25.1",
     "langfuse>=5.3.0",
+    "lxml>=6.2.1",
+    "olefile>=0.47",
     "openai>=3.65.0",
+    "openpyxl>=3.1.5",
     "psycopg-pool>=3.3.3",
     "psycopg[binary]>=3.3.9",
     "pydantic-settings>=2.16.4",
     "pyjwt[crypto]>=2.15.1",
+    "pymupdf>=2.2",
+    "python-docx>=1.2.0",
+    "python-multipart>=0.0.34",
     "tenacity>=9.1.4",
     "uvicorn[standard]>=0.55.0",
 ]
@@ -31,6 +39,10 @@ pythonpath = ["."]
 # Plain `uv run pytest` = fast offline tests only (no Supabase, no LLM quota).
 # A `-m ...` on the command line replaces this default (e.g. `uv run pytest -m live`).
 addopts = ["-m", "not integration and not live"]
+filterwarnings = [
+    # PyMuPDF's compiled bindings (SWIG) trigger this on import; harmless.
+    "ignore:builtin type .* has no __module__ attribute:DeprecationWarning",
+]
 markers = [
     "integration: needs the local Supabase stack (run `supabase start` first)",
     "live: calls real LLM APIs with the keys in .env (uses free-tier quota)",

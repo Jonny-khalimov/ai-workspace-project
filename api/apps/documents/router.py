@@ -1,0 +1,286 @@
+"""Document endpoints. Every database query runs AS THE USER (RLS), and every
+Storage call sends the user's token (Storage RLS)."""
+
+import logging
+from typing import Annotated
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from psycopg import errors as pg_errors
+
+from app.config import Settings, get_settings
+from apps.documents.embedding import embed_document
+from apps.documents.files import display_title, normalize_filename, safe_storage_name, sha256_hex, storage_folder
+from apps.documents.processing import chunk_settings, process_document
+from apps.documents.schemas import DOCUMENT_COLUMNS, DOCUMENT_FROM, ChunkOut, DocumentOut
+from core.auth import CurrentUser, get_current_user
+from core.db import DbConnection, DbPool, get_pool, user_connection
+from core.ingestion.detect import check_file
+from core.ingestion.errors import UnsupportedFileError
+from core.ingestion.models import MIME_TYPES, ParsedDocument
+from core.llm.gateway import LLMGateway, get_llm_gateway
+from core.storage import StorageClient, StorageError, StorageNotFoundError, get_storage
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/documents", tags=["documents"])
+
+User = Annotated[CurrentUser, Depends(get_current_user)]
+Pool = Annotated[DbPool, Depends(get_pool)]
+Storage = Annotated[StorageClient, Depends(get_storage)]
+Gateway = Annotated[LLMGateway, Depends(get_llm_gateway)]
+
+READ_CHUNK = 1024 * 1024
+# An embedding run that has not saved progress for this long is treated as dead (e.g. server restart).
+EMBEDDING_STALE_MINUTES = 5
+
+
+async def _get_document(conn: DbConnection, document_id: UUID) -> DocumentOut:
+    cur = await conn.execute(f"select {DOCUMENT_COLUMNS} from {DOCUMENT_FROM} where d.id = %s", (document_id,))
+    row = await cur.fetchone()
+    if row is None:  # does not exist OR RLS hides it: same answer, so nothing leaks
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found")
+    return DocumentOut.from_row(row)
+
+
+async def _read_limited(file: UploadFile, max_bytes: int) -> bytes:
+    """Read the upload, stopping as soon as it is over the limit."""
+    too_big = HTTPException(
+        status.HTTP_413_CONTENT_TOO_LARGE, f"File is too big. The limit is {max_bytes // (1024 * 1024)} MB."
+    )
+    if file.size is not None and file.size > max_bytes:
+        raise too_big
+    chunks: list[bytes] = []
+    total = 0
+    while chunk := await file.read(READ_CHUNK):
+        total += len(chunk)
+        if total > max_bytes:
+            raise too_big
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+@router.post("", status_code=status.HTTP_202_ACCEPTED)
+async def upload_document(
+    background: BackgroundTasks,
+    user: User,
+    pool: Pool,
+    storage: Storage,
+    gateway: Gateway,
+    settings: Annotated[Settings, Depends(get_settings)],
+    file: Annotated[UploadFile, File()],
+    team_id: Annotated[UUID, Form()],
+) -> DocumentOut:
+    # 1. The user must be a member of the team (this also gives us the org id).
+    async with user_connection(pool, user.claims) as conn:
+        cur = await conn.execute(
+            """
+            select t.org_id from public.teams t
+            join public.team_members tm on tm.team_id = t.id
+            where t.id = %s and tm.user_id = auth.uid()
+            """,
+            (team_id,),
+        )
+        team = await cur.fetchone()
+    if team is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "You are not a member of this team.")
+    org_id: UUID = team["org_id"]
+
+    # 2. Size, name and REAL type (from the bytes, not the extension).
+    data = await _read_limited(file, settings.max_upload_mb * 1024 * 1024)
+    if not data:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The file is empty.")
+    filename = normalize_filename(file.filename or "")
+    try:
+        file_type = check_file(data, filename)
+    except UnsupportedFileError as exc:
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, exc.user_message) from exc
+    checksum = sha256_hex(data)
+
+    # 3. Duplicate? Same bytes already in this team -> 409 with the existing id.
+    document_id = uuid4()
+    folder = storage_folder(org_id, team_id, document_id)
+    file_path = f"{folder}/{safe_storage_name(filename, file_type)}"
+    try:
+        async with user_connection(pool, user.claims) as conn:
+            cur = await conn.execute(
+                "select id, title from public.documents where team_id = %s and checksum = %s", (team_id, checksum)
+            )
+            existing = await cur.fetchone()
+            if existing is None:
+                await conn.execute(
+                    """
+                    insert into public.documents
+                      (id, org_id, team_id, title, file_path, file_type, file_size, mime_type, checksum,
+                       status, processing_stage, uploaded_by)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'uploading', 'uploading', auth.uid())
+                    """,
+                    (document_id, org_id, team_id, display_title(filename), file_path, file_type,
+                     len(data), MIME_TYPES[file_type], checksum),
+                )
+    except pg_errors.UniqueViolation:  # the same file uploaded twice at the same moment
+        existing = await _find_by_checksum(pool, user, team_id, checksum)
+    if existing is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {
+                "message": f"This file is already in this team as '{existing['title']}'.",
+                "document_id": str(existing["id"]),
+            },
+        )
+
+    # 4. Store the file (as the user), then hand off to background processing.
+    try:
+        await storage.upload(file_path, data, content_type=MIME_TYPES[file_type], access_token=user.access_token)
+    except StorageError as exc:
+        logger.error("upload_storage_failed id=%s status=%s", document_id, exc.status_code)
+        async with user_connection(pool, user.claims) as conn:
+            await conn.execute("delete from public.documents where id = %s", (document_id,))
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Could not store the file. Please try again.") from exc
+
+    async with user_connection(pool, user.claims) as conn:
+        await conn.execute(
+            "update public.documents set status = 'processing', processing_stage = null, updated_at = now() where id = %s",
+            (document_id,),
+        )
+        document = await _get_document(conn, document_id)
+    background.add_task(process_document, document_id, user, pool, storage, gateway, chunk_settings(settings))
+    return document
+
+
+async def _find_by_checksum(pool: DbPool, user: CurrentUser, team_id: UUID, checksum: str) -> dict[str, object] | None:
+    async with user_connection(pool, user.claims) as conn:
+        cur = await conn.execute(
+            "select id, title from public.documents where team_id = %s and checksum = %s", (team_id, checksum)
+        )
+        return await cur.fetchone()
+
+
+@router.get("")
+async def list_documents(user: User, pool: Pool, team_id: Annotated[UUID | None, Query()] = None) -> list[DocumentOut]:
+    async with user_connection(pool, user.claims) as conn:
+        cur = await conn.execute(
+            f"""
+            select {DOCUMENT_COLUMNS} from {DOCUMENT_FROM}
+            where (%(team_id)s::uuid is null or d.team_id = %(team_id)s)
+            order by d.created_at desc
+            """,
+            {"team_id": team_id},
+        )
+        rows = await cur.fetchall()
+    return [DocumentOut.from_row(r) for r in rows]
+
+
+@router.get("/{document_id}")
+async def get_document(document_id: UUID, user: User, pool: Pool) -> DocumentOut:
+    async with user_connection(pool, user.claims) as conn:
+        return await _get_document(conn, document_id)
+
+
+@router.get("/{document_id}/text")
+async def get_document_text(document_id: UUID, user: User, pool: Pool, storage: Storage) -> ParsedDocument:
+    async with user_connection(pool, user.claims) as conn:
+        document = await _get_document(conn, document_id)
+        cur = await conn.execute("select parsed_path from public.documents where id = %s", (document_id,))
+        row = await cur.fetchone()
+    parsed_path = row["parsed_path"] if row else None
+    if document.status != "ready" or not parsed_path:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"The text is not available (status: {document.status}).")
+    try:
+        data = await storage.download(parsed_path, access_token=user.access_token)
+    except StorageNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Extracted text not found. Try 'Reprocess'.") from exc
+    return ParsedDocument.model_validate_json(data)
+
+
+@router.get("/{document_id}/chunks")
+async def get_document_chunks(document_id: UUID, user: User, pool: Pool) -> list[ChunkOut]:
+    """All chunks of a document, in order. RLS: only members of the document's team see them."""
+    async with user_connection(pool, user.claims) as conn:
+        await _get_document(conn, document_id)  # 404 if the document is not visible
+        cur = await conn.execute(
+            """
+            select id, chunk_index, chunk_type, content, heading_path, page_start, page_end,
+                   char_count, token_estimate, metadata, content_morphs
+            from public.chunks where document_id = %s order by chunk_index
+            """,
+            (document_id,),
+        )
+        rows = await cur.fetchall()
+    return [ChunkOut.from_row(r) for r in rows]
+
+
+@router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_document(document_id: UUID, user: User, pool: Pool, storage: Storage) -> Response:
+    async with user_connection(pool, user.claims) as conn:
+        await _get_document(conn, document_id)  # 404 if not visible
+        cur = await conn.execute("select file_path, parsed_path from public.documents where id = %s", (document_id,))
+        row = await cur.fetchone()
+    paths = [p for p in (row["file_path"], row["parsed_path"]) if p] if row else []
+    if paths:
+        try:  # files first: if this fails the row stays, so nothing is left orphaned and invisible
+            await storage.remove(paths, access_token=user.access_token)
+        except StorageError as exc:
+            logger.error("delete_storage_failed id=%s status=%s", document_id, exc.status_code)
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Could not delete the stored file. Please try again.") from exc
+    async with user_connection(pool, user.claims) as conn:
+        await conn.execute("delete from public.documents where id = %s", (document_id,))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{document_id}/reprocess", status_code=status.HTTP_202_ACCEPTED)
+async def reprocess_document(
+    document_id: UUID,
+    background: BackgroundTasks,
+    user: User,
+    pool: Pool,
+    storage: Storage,
+    gateway: Gateway,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> DocumentOut:
+    async with user_connection(pool, user.claims) as conn:
+        document = await _get_document(conn, document_id)
+        if document.status == "uploading":
+            raise HTTPException(status.HTTP_409_CONFLICT, "The file is still uploading.")
+        # Not while an embedding run is saving vectors for the old chunks (unless that run is dead).
+        cur = await conn.execute(
+            """
+            update public.documents
+            set status = 'processing', processing_stage = null, error_message = null, updated_at = now()
+            where id = %s
+              and (embedding_status <> 'embedding' or updated_at < now() - make_interval(mins => %s))
+            returning id
+            """,
+            (document_id, EMBEDDING_STALE_MINUTES),
+        )
+        if await cur.fetchone() is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "AI indexing is running. Try again when it has finished.")
+        document = await _get_document(conn, document_id)
+    background.add_task(process_document, document_id, user, pool, storage, gateway, chunk_settings(settings))
+    return document
+
+
+@router.post("/{document_id}/embed", status_code=status.HTTP_202_ACCEPTED)
+async def embed_document_endpoint(
+    document_id: UUID, background: BackgroundTasks, user: User, pool: Pool, gateway: Gateway
+) -> DocumentOut:
+    """Resume / retry embedding: only chunks without a vector (or from another model) are embedded."""
+    async with user_connection(pool, user.claims) as conn:
+        document = await _get_document(conn, document_id)
+        if document.status != "ready":
+            raise HTTPException(status.HTTP_409_CONFLICT, f"The document is not ready (status: {document.status}).")
+        # Atomic claim: only one embedding run per document at a time.
+        cur = await conn.execute(
+            """
+            update public.documents
+            set embedding_status = 'embedding', embedding_error = null, updated_at = now()
+            where id = %s
+              and (embedding_status <> 'embedding' or updated_at < now() - make_interval(mins => %s))
+            returning id
+            """,
+            (document_id, EMBEDDING_STALE_MINUTES),
+        )
+        if await cur.fetchone() is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "AI indexing is already running for this document.")
+        document = await _get_document(conn, document_id)
+    background.add_task(embed_document, document_id, lambda: user_connection(pool, user.claims), gateway)
+    return document

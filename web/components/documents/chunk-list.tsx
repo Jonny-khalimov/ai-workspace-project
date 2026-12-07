@@ -1,4 +1,7 @@
-import { ChevronRight, Repeat2 } from "lucide-react";
+"use client";
+
+import { ChevronRight, Repeat2, Search } from "lucide-react";
+import { useState } from "react";
 
 import { MarkdownTable } from "@/components/documents/markdown-table";
 import { Badge } from "@/components/ui/badge";
@@ -11,6 +14,7 @@ import { cn } from "@/lib/utils";
  * so it is easy to see where each chunk really starts and ends.
  */
 export function ChunkList({ chunks }: { chunks: ChunkItem[] }) {
+  const [showTerms, setShowTerms] = useState(false);
   if (chunks.length === 0) {
     return <p className="text-sm text-muted-foreground">No chunks. Reprocess the document to create them.</p>;
   }
@@ -24,14 +28,23 @@ export function ChunkList({ chunks }: { chunks: ChunkItem[] }) {
         {chunks.length} chunks · {tables} table · avg {avg} chars · max {Math.max(...sizes)} chars ·{" "}
         <span className="text-muted-foreground/60">lighter text = overlap from the previous chunk, or a table&apos;s context</span>
       </p>
+      <label className="flex w-fit cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+        <input
+          type="checkbox"
+          className="size-3.5 accent-primary"
+          checked={showTerms}
+          onChange={(e) => setShowTerms(e.target.checked)}
+        />
+        Show search terms (what the keyword index stores for each chunk)
+      </label>
       {chunks.map((chunk) => (
-        <ChunkCard key={chunk.id} chunk={chunk} />
+        <ChunkCard key={chunk.id} chunk={chunk} showTerms={showTerms} />
       ))}
     </div>
   );
 }
 
-function ChunkCard({ chunk }: { chunk: ChunkItem }) {
+function ChunkCard({ chunk, showTerms }: { chunk: ChunkItem; showTerms: boolean }) {
   // Repeated text is shown lighter: the overlap copied from the previous chunk (inside
   // `content`), or a table's caption (stored separately in `context`, not part of the table).
   const overlap = chunk.content.slice(0, chunk.overlap_chars).trimEnd();
@@ -77,6 +90,12 @@ function ChunkCard({ chunk }: { chunk: ChunkItem }) {
           <MarkdownTable markdown={body} />
         ) : (
           <p className="text-sm leading-relaxed whitespace-pre-wrap">{body}</p>
+        )}
+        {showTerms && (
+          <p className="flex gap-1.5 rounded-md bg-muted px-2 py-1.5 font-mono text-xs leading-relaxed text-muted-foreground">
+            <Search className="mt-0.5 size-3 shrink-0" aria-label="search terms" />
+            <span className="break-all">{chunk.search_terms || "(none yet: reprocess to index keywords)"}</span>
+          </p>
         )}
       </div>
     </article>

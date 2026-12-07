@@ -49,6 +49,8 @@ Open http://localhost:3000. The page should show "API connected".
 
 ```bash
 cd api
-uv run pytest -m "not integration"   # unit tests, no services needed
-uv run pytest -m integration         # needs `supabase start`
+uv run pytest                  # fast offline tests (default: skips live + integration)
+uv run pytest -m integration   # needs `supabase start`
+uv run pytest -m live          # real LLM calls; uses free-tier quota
+uv run pytest -m ""            # everything
 ```

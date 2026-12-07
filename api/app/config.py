@@ -20,11 +20,24 @@ class Settings(BaseSettings):
 
     # Supabase (local stack by default)
     supabase_url: str = "http://127.0.0.1:54321"
-    # Public key (safe to expose). Used by integration tests to sign up users.
+    # Public key (safe to expose). Sent as `apikey` to Supabase Storage (the user's token
+    # carries the identity) and used by integration tests to sign up users.
     supabase_publishable_key: str = ""
     database_url: str = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
     # Supabase puts "authenticated" in the `aud` claim of logged-in users' tokens.
     jwt_audience: str = "authenticated"
+
+    # --- Documents (Step 4) ---
+    documents_bucket: str = "documents"
+    max_upload_mb: int = 20
+
+    # --- Chunking (Step 5). Characters, not tokens: Korean chars-per-token differs by model. ---
+    chunk_target_chars: int = 600
+    chunk_max_chars: int = 1000
+    chunk_min_chars: int = 150
+    chunk_overlap_sentences: int = 1
+    # false = one 제N조 per chunk (precise citations); true = merge tiny neighbouring articles.
+    chunk_merge_small_articles: bool = False
 
     # --- LLM providers. A provider is enabled only when its key is set. ---
     # SecretStr hides the value in repr/logs: printing settings shows '**********'.

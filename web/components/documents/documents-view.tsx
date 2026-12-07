@@ -11,6 +11,7 @@ import {
   ApiError,
   type DocumentItem,
   deleteDocument,
+  embedDocument,
   listDocuments,
   precheck,
   reprocessDocument,
@@ -69,8 +70,10 @@ export function DocumentsView({ teams }: { teams: Team[] }) {
     };
   }, [teamId, apply]);
 
-  // Poll every 2 s, but only while something is still being processed.
-  const busy = documents.some((d) => d.status === "processing" || d.status === "uploading");
+  // Poll every 2 s, but only while something is still being processed or embedded.
+  const busy = documents.some(
+    (d) => d.status === "processing" || d.status === "uploading" || d.embedding_status === "embedding",
+  );
   useEffect(() => {
     if (!busy) return;
     const timer = setInterval(() => void refresh(), POLL_MS);
@@ -118,6 +121,14 @@ export function DocumentsView({ teams }: { teams: Team[] }) {
       await reprocessDocument(await getToken(), doc.id);
     } finally {
       await refresh();
+    }
+  }
+
+  async function handleRetryIndexing(doc: DocumentItem) {
+    try {
+      await embedDocument(await getToken(), doc.id);
+    } finally {
+      await refresh(); // errors go back to the row, which shows them
     }
   }
 
@@ -172,6 +183,7 @@ export function DocumentsView({ teams }: { teams: Team[] }) {
               documents={documents}
               onView={setViewing}
               onReprocess={handleReprocess}
+              onRetryIndexing={handleRetryIndexing}
               onDelete={handleDelete}
             />
           )}

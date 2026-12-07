@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -8,9 +9,13 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.dev_llm import router as dev_llm_router
+from app.dev_search import router as dev_search_router
 from app.me import router as me_router
+from apps.documents.router import router as documents_router
 from core.db import create_pool
 from core.llm.gateway import LLMGateway
+from core.retrieval.korean import get_analyzer
+from core.storage import StorageClient
 
 settings = get_settings()
 logging.basicConfig(level=logging.INFO)
@@ -24,15 +29,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Create shared resources on startup, close them on shutdown."""
     # Built first: a broken LLM config (e.g. empty task chain) fails startup with a clear error.
     llm_gateway = LLMGateway.from_settings(settings)
+    # Load Kiwi + the user dictionary once now (~1 s), not during the first upload or search.
+    await asyncio.to_thread(get_analyzer)
     pool = create_pool(settings.database_url)
     await pool.open(wait=True, timeout=10)  # fail fast if the DB is down
     app.state.db_pool = pool
     app.state.llm_gateway = llm_gateway  # one shared instance; see get_llm_gateway
+    app.state.storage = StorageClient(
+        settings.supabase_url, settings.supabase_publishable_key, settings.documents_bucket
+    )
     try:
         yield
     finally:
         await pool.close()
         await llm_gateway.aclose()
+        await app.state.storage.aclose()
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
@@ -46,8 +57,10 @@ app.add_middleware(
 )
 
 app.include_router(me_router)
+app.include_router(documents_router)
 if settings.environment == "local":
     app.include_router(dev_llm_router)  # developer tools, never mounted outside local
+    app.include_router(dev_search_router)  # Step 6 checks (keyword / vector), local only
 
 
 @app.get("/health")
