@@ -1,4 +1,4 @@
-import { FileText, Search } from "lucide-react";
+import { FileText, MessagesSquare, Search } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
@@ -60,6 +60,19 @@ async function WorkspaceContent() {
 
   return (
     <>
+      <Card>
+        <CardHeader>
+          <CardTitle>Chat</CardTitle>
+          <CardDescription>Ask questions and get answers from your documents, with citations</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Link href="/workspace/chat" className={buttonVariants()}>
+            <MessagesSquare />
+            Open chat
+          </Link>
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader>
           <CardTitle>Documents</CardTitle>

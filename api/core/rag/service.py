@@ -1,0 +1,446 @@
+"""Answer service (shared core): question -> grounded, cited, streamed answer.
+
+    1. load history (RLS)           2. understand the query (rewrite + embed, cached)
+    3. semantic cache lookup        4. hybrid search (rewrite + rerank)
+    5. not relevant? -> "not found" WITHOUT an answer-LLM call, closest passages as "related"
+    6. build the prompt (token budget) and stream the answer through the gateway
+    7. citation post-processing     8. save everything (+ cache good answers)
+
+`stream()` yields ChatEvents in this order:
+    meta -> status(searching) -> status(generating) -> sources -> token* -> citations -> done
+or an `error` event instead of the rest. If the consumer goes away (the user pressed Stop),
+the partial answer is saved with status "stopped".
+"""
+
+import asyncio
+import logging
+import time
+from collections.abc import AsyncIterator, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Literal, Protocol
+from uuid import UUID, uuid4
+
+import anyio
+
+from app.config import Settings
+from core.llm.errors import AllProvidersBusyError, LLMError
+from core.llm.gateway import LLMGateway
+from core.rag.cache import CacheHit, LookupReport, SemanticCache, should_cache
+from core.rag.citations import CitationResult, citation_for, process_citations
+from core.rag.prompt import PromptSource, answer_token_budget, build_prompt, not_found_message, trim_history
+from core.rag.store import AssistantRecord, ChatStore, MessageStatus, history_limit, make_title
+from core.retrieval.query import HistoryMessage
+from core.retrieval.search import QueryUnderstanding, SearchOptions, SearchResponse, SearchResult
+
+logger = logging.getLogger(__name__)
+
+type Claims = dict[str, Any]
+type EventName = Literal["meta", "status", "sources", "token", "citations", "done", "error"]
+
+CACHED_PIECE_CHARS = 24  # a cached answer is streamed in pieces of this size
+
+
+class Searcher(Protocol):
+    async def understand(self, query: str, history: Sequence[HistoryMessage] | None = None) -> QueryUnderstanding: ...
+
+    async def search(
+        self,
+        query: str,
+        claims: Claims,
+        team_ids: Sequence[UUID],
+        document_ids: Sequence[UUID] | None = None,
+        history: Sequence[HistoryMessage] | None = None,
+        top_k: int = 5,
+        options: SearchOptions | None = None,
+    ) -> SearchResponse: ...
+
+
+@dataclass(frozen=True)
+class AnswerConfig:
+    top_k: int = 5
+    max_tokens: int = 1024
+    temperature: float = 0.2
+    budget_ratio: float = 0.8
+    min_source_chars: int = 300
+    history_turns: int = 4
+    history_chars: int = 600
+    related_count: int = 3
+
+    @classmethod
+    def from_settings(cls, s: Settings) -> "AnswerConfig":
+        return cls(
+            top_k=s.answer_top_k,
+            max_tokens=s.answer_max_tokens,
+            temperature=s.answer_temperature,
+            budget_ratio=s.answer_budget_ratio,
+            min_source_chars=s.answer_min_source_chars,
+            history_turns=s.chat_history_turns,
+            history_chars=s.chat_history_message_chars,
+            related_count=s.related_sources_count,
+        )
+
+
+@dataclass(frozen=True)
+class ChatEvent:
+    event: EventName
+    data: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class Turn:
+    """One question in one conversation, after the conversation and user message exist."""
+
+    question: str
+    claims: Claims
+    team_ids: list[UUID]
+    conversation_id: UUID
+    conversation_title: str
+    new_conversation: bool
+    user_message_id: UUID
+    assistant_message_id: UUID
+    history: list[HistoryMessage]
+
+
+@dataclass
+class _Progress:
+    """What we know so far; used to save a partial answer at any moment."""
+
+    started: float = field(default_factory=time.perf_counter)
+    parts: list[str] = field(default_factory=list)
+    sources: list[PromptSource] = field(default_factory=list)
+    model: str | None = None
+    provider: str | None = None
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+    cost_usd: float | None = None
+    timings: dict[str, int] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
+    saved: bool = False
+
+    def track(self, name: str, since: float) -> None:
+        self.timings[name] = int((time.perf_counter() - since) * 1000)
+
+    @property
+    def elapsed_ms(self) -> int:
+        return int((time.perf_counter() - self.started) * 1000)
+
+
+def source_from_result(n: int, r: SearchResult) -> PromptSource:
+    return PromptSource(
+        n=n,
+        chunk_id=r.chunk_id,
+        document_id=r.document_id,
+        document_title=r.document_title,
+        heading_path=r.heading_path,
+        page_start=r.page_start,
+        page_end=r.page_end,
+        content=r.content,
+    )
+
+
+def _source_json(source: PromptSource) -> dict[str, Any]:
+    return citation_for(source, source.n).model_dump(mode="json")
+
+
+def friendly_error(err: BaseException) -> tuple[str, bool]:
+    """(message for the user, retryable). Never shows internals."""
+    if isinstance(err, AllProvidersBusyError):
+        return "AI 모델이 지금 모두 바쁩니다. 잠시 후 다시 시도해 주세요.", True
+    if isinstance(err, LLMError):
+        return "답변을 만드는 중 AI 모델 오류가 발생했습니다. 다시 시도해 주세요.", True
+    return "답변을 만드는 중 오류가 발생했습니다. 다시 시도해 주세요.", True
+
+
+class AnswerService:
+    def __init__(
+        self,
+        gateway: LLMGateway,
+        searcher: Searcher,
+        store: ChatStore,
+        cache: SemanticCache | None,
+        config: AnswerConfig | None = None,
+    ) -> None:
+        self.gateway = gateway
+        self.searcher = searcher
+        self.store = store
+        self.cache = cache
+        self.config = config or AnswerConfig()
+
+    # ---- public API ----------------------------------------------------------------------
+
+    async def start_turn(
+        self, question: str, claims: Claims, team_ids: Sequence[UUID], conversation_id: UUID | None = None
+    ) -> Turn:
+        """Create (or check) the conversation, load its history, save the user message.
+        Raises ConversationNotFoundError BEFORE any streaming starts (-> HTTP 404)."""
+        if not team_ids:
+            raise ValueError("team_ids must not be empty")
+        title = make_title(question)
+        conv_id, created = await self.store.ensure_conversation(claims, conversation_id, title)
+        history = [] if created else await self.store.load_history(
+            claims, conv_id, history_limit(self.config.history_turns)
+        )
+        user_message_id = uuid4()
+        await self.store.add_user_message(claims, conv_id, user_message_id, question)
+        return Turn(
+            question=question,
+            claims=claims,
+            team_ids=list(team_ids),
+            conversation_id=conv_id,
+            conversation_title=title,
+            new_conversation=created,
+            user_message_id=user_message_id,
+            assistant_message_id=uuid4(),
+            history=history,
+        )
+
+    async def answer(
+        self, question: str, claims: Claims, team_ids: Sequence[UUID], conversation_id: UUID | None = None
+    ) -> AsyncIterator[ChatEvent]:
+        turn = await self.start_turn(question, claims, team_ids, conversation_id)
+        async for event in self.stream(turn):
+            yield event
+
+    async def stream(self, turn: Turn) -> AsyncIterator[ChatEvent]:
+        p = _Progress()
+        with self.gateway.tracer.stage("chat.answer") as root:
+            p.metadata["langfuse_trace_id"] = root.trace_id
+            try:
+                yield ChatEvent("meta", {
+                    "conversation_id": str(turn.conversation_id),
+                    "conversation_title": turn.conversation_title,
+                    "new_conversation": turn.new_conversation,
+                    "user_message_id": str(turn.user_message_id),
+                    "assistant_message_id": str(turn.assistant_message_id),
+                })
+                yield ChatEvent("status", {"stage": "searching"})
+                async for event in self._run(turn, p):
+                    yield event
+                root.update(status=p.metadata.get("status"), cache_hit=p.metadata.get("cache_hit", False),
+                            sources=len(p.sources), timings_ms=p.timings)
+            except Exception as err:  # noqa: BLE001  (any failure becomes a friendly error event)
+                logger.exception("answer_failed conversation=%s", turn.conversation_id)
+                p.metadata["error"] = f"{type(err).__name__}: {str(err)[:300]}"
+                await self._save(turn, p, "error")
+                message, retryable = friendly_error(err)
+                yield ChatEvent("error", {"message": message, "retryable": retryable})
+            finally:
+                if not p.saved:
+                    # The consumer went away mid-answer (Stop / closed tab): keep what we have.
+                    # Shielded: the save must finish even though this task is being cancelled.
+                    with anyio.CancelScope(shield=True):
+                        await self._save(turn, p, "stopped")
+
+    # ---- the pipeline ----------------------------------------------------------------------
+
+    async def _run(self, turn: Turn, p: _Progress) -> AsyncIterator[ChatEvent]:
+        cfg = self.config
+        history = trim_history(turn.history, cfg.history_turns, cfg.history_chars)
+
+        t = time.perf_counter()
+        understanding = await self.searcher.understand(turn.question, history)
+        p.track("understand", t)
+        p.metadata.update(standalone_query=understanding.standalone_query, rewrite_status=understanding.rewrite_status)
+
+        # ---- semantic cache
+        if self.cache is not None and understanding.vector is not None and understanding.embedding_model:
+            t = time.perf_counter()
+            hit, report = await self._lookup(turn, understanding)
+            p.track("cache_lookup", t)
+            p.metadata["cache"] = {"similarity": report.similarity, "removed": report.removed}
+            if hit is not None:
+                async for event in self._serve_cached(turn, p, hit):
+                    yield event
+                return
+
+        # ---- search (rewrite + embedding come from the searcher's caches now)
+        options = SearchOptions(rewrite=False if understanding.rewrite_status == "failed" else None)
+        search = await self.searcher.search(
+            turn.question, turn.claims, turn.team_ids, history=history, top_k=cfg.top_k, options=options
+        )
+        p.timings.update({f"search_{k}": v for k, v in search.timings_ms.items()})
+        p.metadata.update(
+            has_relevant_results=search.has_relevant_results,
+            search_warnings=search.warnings,
+            retrieved=[
+                {"chunk_id": str(r.chunk_id), "document_id": str(r.document_id),
+                 "rerank": r.scores.rerank, "rrf": r.scores.rrf}
+                for r in search.results
+            ],
+            search_models=search.models.model_dump(),
+        )
+
+        if not search.has_relevant_results or not search.results:
+            async for event in self._not_found(turn, p, search):
+                yield event
+            return
+
+        # Document versions NOW (before generating), so a document reprocessed while we answer
+        # makes the cache entry stale instead of hiding the change.
+        versions = await self.cache.backend.document_versions(
+            turn.claims, list({r.document_id for r in search.results})
+        ) if self.cache is not None else {}
+
+        # ---- prompt + token budget
+        sources = [source_from_result(i, r) for i, r in enumerate(search.results, start=1)]
+        built = build_prompt(
+            turn.question, sources, history,
+            budget_tokens=answer_token_budget(self.gateway.chains["answer"], cfg.budget_ratio),
+            max_answer_tokens=cfg.max_tokens,
+            min_source_chars=cfg.min_source_chars,
+        )
+        p.sources = built.sources
+        p.metadata.update(trimmed=built.report.as_dict(), sources=[str(s.chunk_id) for s in built.sources])
+
+        yield ChatEvent("status", {"stage": "generating"})
+        yield ChatEvent("sources", {"kind": "sources", "sources": [_source_json(s) for s in built.sources]})
+
+        # ---- stream the answer
+        t = time.perf_counter()
+        async for chunk in self.gateway.stream(
+            built.messages, task="answer", temperature=cfg.temperature, max_tokens=cfg.max_tokens
+        ):
+            p.model, p.provider = chunk.model, chunk.provider
+            if chunk.done:
+                p.tokens_in, p.tokens_out, p.cost_usd = chunk.tokens_in, chunk.tokens_out, chunk.estimated_cost_usd
+                p.metadata["fallback_used"] = chunk.fallback_used
+                continue
+            if not p.parts:
+                p.track("first_token", t)
+            p.parts.append(chunk.text)
+            yield ChatEvent("token", {"text": chunk.text})
+        p.track("generate", t)
+
+        result = process_citations("".join(p.parts), built.sources)
+        yield self._citations_event(result)
+        await self._save(turn, p, "complete", result)
+        yield self._done_event(p, "complete", cache_hit=False, uncited=result.uncited)
+
+        if self.cache is not None and understanding.vector is not None and understanding.embedding_model and should_cache(
+            status="complete", has_relevant_results=True, uncited=result.uncited, cache_hit=False
+        ):
+            try:
+                await self.cache.store(
+                    turn.claims,
+                    question=turn.question,
+                    standalone_query=understanding.standalone_query,
+                    embedding=understanding.vector,
+                    embedding_model=understanding.embedding_model,
+                    answer=result.text,
+                    citations=result.citations,
+                    team_ids=turn.team_ids,
+                    document_versions=versions,
+                    model=p.model,
+                )
+            except Exception:  # noqa: BLE001  (a cache failure must never fail an answer)
+                logger.warning("answer_cache_store_failed", exc_info=True)
+
+    async def _lookup(self, turn: Turn, u: QueryUnderstanding) -> tuple[CacheHit | None, LookupReport]:
+        assert self.cache is not None and u.vector is not None and u.embedding_model is not None
+        try:
+            return await self.cache.lookup(turn.claims, u.vector, turn.team_ids, u.embedding_model)
+        except Exception:  # noqa: BLE001  (no cache is better than no answer)
+            logger.warning("answer_cache_lookup_failed", exc_info=True)
+            return None, LookupReport()
+
+    async def _serve_cached(self, turn: Turn, p: _Progress, hit: CacheHit) -> AsyncIterator[ChatEvent]:
+        entry = hit.entry
+        p.model = entry.model
+        p.metadata.update(cache_hit=True, cache={
+            **p.metadata.get("cache", {}), "entry_id": str(entry.id), "similarity": round(hit.similarity, 4),
+            "cached_question": entry.question,
+        })
+        yield ChatEvent("sources", {"kind": "sources", "sources": [c.model_dump(mode="json") for c in entry.citations]})
+        for i in range(0, len(entry.answer), CACHED_PIECE_CHARS):
+            piece = entry.answer[i : i + CACHED_PIECE_CHARS]
+            p.parts.append(piece)
+            yield ChatEvent("token", {"text": piece})
+            await asyncio.sleep(0)  # let a Stop be noticed between pieces
+        result = CitationResult(
+            text=entry.answer, citations=entry.citations, mapping={c.n: c.n for c in entry.citations},
+            invalid=[], uncited=False,
+        )
+        yield self._citations_event(result)
+        await self._save(turn, p, "complete", result, cache_hit=True)
+        yield self._done_event(p, "complete", cache_hit=True, uncited=False)
+
+    async def _not_found(self, turn: Turn, p: _Progress, search: SearchResponse) -> AsyncIterator[ChatEvent]:
+        """No answer-LLM call: the reranker already judged that nothing answers the question."""
+        related = [
+            citation_for(source_from_result(i, r), i)
+            for i, r in enumerate(search.results[: self.config.related_count], start=1)
+        ]
+        p.metadata["related"] = [c.model_dump(mode="json") for c in related]
+        yield ChatEvent("sources", {"kind": "related", "sources": p.metadata["related"]})
+        message = not_found_message(turn.question)
+        p.parts.append(message)
+        yield ChatEvent("token", {"text": message})
+        result = CitationResult(text=message, citations=[], mapping={}, invalid=[], uncited=False)
+        yield self._citations_event(result)
+        await self._save(turn, p, "not_found", result)
+        yield self._done_event(p, "not_found", cache_hit=False, uncited=False)
+
+    # ---- events + saving ---------------------------------------------------------------
+
+    @staticmethod
+    def _citations_event(result: CitationResult) -> ChatEvent:
+        return ChatEvent("citations", {
+            "content": result.text,
+            "citations": [c.model_dump(mode="json") for c in result.citations],
+            "mapping": {str(k): v for k, v in result.mapping.items()},
+            "uncited": result.uncited,
+        })
+
+    @staticmethod
+    def _done_event(p: _Progress, status: MessageStatus, *, cache_hit: bool, uncited: bool) -> ChatEvent:
+        return ChatEvent("done", {
+            "status": status,
+            "model": p.model,
+            "provider": p.provider,
+            "cache_hit": cache_hit,
+            "uncited": uncited,
+            "tokens_in": p.tokens_in,
+            "tokens_out": p.tokens_out,
+            "cost_usd": p.cost_usd,
+            "latency_ms": p.timings.get("total", p.elapsed_ms),
+            "timings_ms": p.timings,
+        })
+
+    async def _save(
+        self,
+        turn: Turn,
+        p: _Progress,
+        status: MessageStatus,
+        result: CitationResult | None = None,
+        *,
+        cache_hit: bool = False,
+    ) -> None:
+        if p.saved:
+            return
+        p.saved = True  # set first: a failing save must not be retried by the `finally`
+        p.track("total", p.started)
+        if result is None:  # stopped / error: still parse what was written so far
+            result = process_citations("".join(p.parts), p.sources)
+        p.metadata.update(
+            status=status, timings_ms=p.timings, uncited=result.uncited if status == "complete" else False,
+            invalid_citations=result.invalid, cache_hit=cache_hit,
+        )
+        record = AssistantRecord(
+            id=turn.assistant_message_id,
+            content=result.text,
+            status=status,
+            citations=list(result.citations),
+            model=p.model,
+            provider=p.provider,
+            tokens_in=p.tokens_in,
+            tokens_out=p.tokens_out,
+            latency_ms=p.timings["total"],
+            cost_usd=p.cost_usd,
+            cache_hit=cache_hit,
+            metadata=p.metadata,
+        )
+        try:
+            await self.store.add_assistant_message(turn.claims, turn.conversation_id, record)
+        except Exception:  # noqa: BLE001
+            logger.exception("answer_save_failed message=%s status=%s", turn.assistant_message_id, status)
+

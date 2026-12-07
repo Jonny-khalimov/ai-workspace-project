@@ -81,6 +81,24 @@ class Settings(BaseSettings):
     search_cache_size: int = 512  # LRU entries for rewrites and for query embeddings
     search_rate_limit_per_minute: int = 20  # POST /search, per user
 
+    # --- Answers + chat (Step 8) ---
+    answer_top_k: int = 5  # numbered sources given to the answer model
+    answer_max_tokens: int = 1024  # max answer length (also reserved in the token budget)
+    answer_temperature: float = 0.2
+    # The prompt + max answer tokens must fit the SMALLEST model in the "answer" chain
+    # (Groq: 8K tokens per minute). Our token estimate is rough, so use only 80% of it.
+    answer_budget_ratio: float = 0.8
+    answer_min_source_chars: int = 300  # sources are shortened down to this before any is dropped
+    chat_history_turns: int = 4  # last N question+answer pairs sent with a new question
+    chat_history_message_chars: int = 600  # each history message is cut to this length
+    chat_rate_limit_per_minute: int = 10  # POST /chat, per user
+    related_sources_count: int = 3  # "not found" answers show this many closest passages
+
+    # --- Semantic answer cache (Step 8) ---
+    semantic_cache_enabled: bool = True
+    semantic_cache_threshold: float = 0.95  # cosine similarity of the standalone-query embeddings
+    semantic_cache_ttl_days: float = 7.0
+
     # --- Langfuse tracing (optional; no keys = no-op) ---
     langfuse_public_key: SecretStr | None = None
     langfuse_secret_key: SecretStr | None = None

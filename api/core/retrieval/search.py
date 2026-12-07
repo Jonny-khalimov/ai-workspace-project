@@ -167,6 +167,14 @@ class SearchResponse(BaseModel):
     debug: SearchDebug | None = None
 
 
+@dataclass(frozen=True)
+class QueryUnderstanding:
+    standalone_query: str
+    rewrite_status: RewriteStatus
+    vector: list[float] | None  # None = embedding failed
+    embedding_model: str | None
+
+
 # --- SQL --------------------------------------------------------------------------------
 
 _COLUMNS = """
@@ -451,6 +459,19 @@ class HybridSearcher:
             if options.debug
             else None,
         )
+
+    async def understand(self, query: str, history: Sequence[HistoryMessage] | None = None) -> QueryUnderstanding:
+        """Stage 1 only + the query embedding: what the semantic answer cache needs BEFORE
+        searching. Both results land in this searcher's caches, so a `search()` right after
+        makes no extra rewrite or embedding call."""
+        query = normalize_query(query)
+        rewrite = await self._rewrite(query, find_refs(query), list(history or []), SearchOptions())
+        try:
+            vector, model, _ = await self._embed_query(rewrite.standalone_query)
+        except LLMError as err:
+            logger.warning("understand_embed_failed (%s)", _error_text(err))
+            vector, model = None, None
+        return QueryUnderstanding(rewrite.standalone_query, rewrite.status, vector, model)
 
     # ---- stages ----------------------------------------------------------------------
 

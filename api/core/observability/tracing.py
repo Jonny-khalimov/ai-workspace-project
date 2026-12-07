@@ -43,6 +43,8 @@ class TraceSpan(Protocol):
 
 
 class StageSpan(Protocol):
+    trace_id: str | None  # the Langfuse trace this stage belongs to (None when tracing is off)
+
     def update(self, **metadata: Any) -> None:
         """Attach metadata (counts, models, flags; never user text) to the stage."""
         ...
@@ -60,10 +62,16 @@ class Tracer(Protocol):
         it show up as its children in Langfuse."""
         ...
 
+    def score(self, trace_id: str, name: str, value: float, comment: str | None = None) -> None:
+        """Attach a score (e.g. user feedback 1 / -1) to a trace."""
+        ...
+
     def flush(self) -> None: ...
 
 
 class _NoopStage:
+    trace_id: str | None = None
+
     def update(self, **metadata: Any) -> None:
         pass
 
@@ -87,6 +95,9 @@ class NoopTracer:
     def stage(self, name: str) -> AbstractContextManager[StageSpan]:
         return _noop_stage()
 
+    def score(self, trace_id: str, name: str, value: float, comment: str | None = None) -> None:
+        pass
+
     def flush(self) -> None:
         pass
 
@@ -95,6 +106,7 @@ class _LangfuseStage:
     def __init__(self, observation: Any) -> None:
         self._observation = observation
         self.metadata: dict[str, Any] = {}
+        self.trace_id: str | None = getattr(observation, "trace_id", None)
 
     def update(self, **metadata: Any) -> None:
         self.metadata.update(metadata)
@@ -176,6 +188,12 @@ class LangfuseTracer:
                 manager.__exit__(None, None, None)
             except Exception:  # noqa: BLE001
                 logger.warning("langfuse_trace_failed", exc_info=True)
+
+    def score(self, trace_id: str, name: str, value: float, comment: str | None = None) -> None:
+        try:
+            self._client.create_score(name=name, value=value, trace_id=trace_id, comment=comment, data_type="NUMERIC")
+        except Exception:  # noqa: BLE001  (tracing must never break a request)
+            logger.warning("langfuse_score_failed", exc_info=True)
 
     def flush(self) -> None:
         try:

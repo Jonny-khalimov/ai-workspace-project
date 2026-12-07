@@ -165,7 +165,7 @@ export function precheck(file: File): string | null {
 export function parseMarkdownTable(markdown: string): string[][] {
   return markdown
     .split("\n")
-    .filter((line) => line.trim().startsWith("|") && !/^\|\s*-{3}/.test(line.trim()))
+    .filter((line) => line.trim().startsWith("|") && !/^\|[\s:|-]*-{3}[\s:|-]*$/.test(line.trim()))
     .map((line) =>
       line
         .trim()

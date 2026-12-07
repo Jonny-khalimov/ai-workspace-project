@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.dev_llm import router as dev_llm_router
 from app.me import router as me_router
+from apps.documents.chat import router as chat_router
 from apps.documents.router import router as documents_router
 from apps.documents.search import router as search_router
 from core.db import create_pool
@@ -59,6 +60,7 @@ app.add_middleware(
 app.include_router(me_router)
 app.include_router(documents_router)
 app.include_router(search_router)
+app.include_router(chat_router)
 if settings.environment == "local":
     app.include_router(dev_llm_router)  # developer tools, never mounted outside local
 
