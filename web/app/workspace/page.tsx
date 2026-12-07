@@ -1,7 +1,10 @@
+import { FileText } from "lucide-react";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { LogoutButton } from "@/components/logout-button";
+import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { createClient } from "@/lib/supabase/server";
 
@@ -57,6 +60,19 @@ async function WorkspaceContent() {
 
   return (
     <>
+      <Card>
+        <CardHeader>
+          <CardTitle>Documents</CardTitle>
+          <CardDescription>Upload PDF, Word, Excel and HWP files and see the extracted text</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Link href="/workspace/documents" className={buttonVariants()}>
+            <FileText />
+            Open documents
+          </Link>
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader>
           <CardTitle>Hello, {profile?.full_name ?? "there"} 👋</CardTitle>

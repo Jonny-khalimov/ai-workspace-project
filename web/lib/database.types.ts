@@ -3,7 +3,25 @@ export type Json = string | number | boolean | null | { [key: string]: Json | un
 
 export type Database = {
   
-  "public": {
+  "graphql_public": {
+          Tables: {
+            [_ in never]: never
+          }
+          Views: {
+            [_ in never]: never
+          }
+          Functions: {
+            "graphql":
+{ Args: { "extensions"?: Json,"operationName"?: string,"query"?: string,"variables"?: Json }; Returns: Json
+                           }
+          }
+          Enums: {
+            [_ in never]: never
+          }
+          CompositeTypes: {
+            [_ in never]: never
+          }
+        },"public": {
           Tables: {
             "answer_cache": {
                   Row: {
@@ -79,14 +97,14 @@ isOneToOne: false
                   ]
                 },"documents": {
                   Row: {
-                    "created_at": string,"error_message": string | null,"file_path": string | null,"file_type": string | null,"id": string,"org_id": string,"page_count": number | null,"status": string,"team_id": string,"title": string,"updated_at": string,"uploaded_by": string | null
+                    "checksum": string | null,"created_at": string,"error_message": string | null,"file_path": string | null,"file_size": number | null,"file_type": string | null,"id": string,"mime_type": string | null,"org_id": string,"page_count": number | null,"parsed_path": string | null,"processing_stage": string | null,"status": string,"team_id": string,"title": string,"updated_at": string,"uploaded_by": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"error_message"?: string | null,"file_path"?: string | null,"file_type"?: string | null,"id"?: string,"org_id": string,"page_count"?: number | null,"status"?: string,"team_id": string,"title": string,"updated_at"?: string,"uploaded_by"?: string | null
+                    "checksum"?: string | null,"created_at"?: string,"error_message"?: string | null,"file_path"?: string | null,"file_size"?: number | null,"file_type"?: string | null,"id"?: string,"mime_type"?: string | null,"org_id": string,"page_count"?: number | null,"parsed_path"?: string | null,"processing_stage"?: string | null,"status"?: string,"team_id": string,"title": string,"updated_at"?: string,"uploaded_by"?: string | null
                   }
                   Update: {
-                    "created_at"?: string,"error_message"?: string | null,"file_path"?: string | null,"file_type"?: string | null,"id"?: string,"org_id"?: string,"page_count"?: number | null,"status"?: string,"team_id"?: string,"title"?: string,"updated_at"?: string,"uploaded_by"?: string | null
+                    "checksum"?: string | null,"created_at"?: string,"error_message"?: string | null,"file_path"?: string | null,"file_size"?: number | null,"file_type"?: string | null,"id"?: string,"mime_type"?: string | null,"org_id"?: string,"page_count"?: number | null,"parsed_path"?: string | null,"processing_stage"?: string | null,"status"?: string,"team_id"?: string,"title"?: string,"updated_at"?: string,"uploaded_by"?: string | null
                   }
                   Relationships: [
                     {
@@ -215,7 +233,10 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            "current_org_id":
+            "can_access_document_path":
+{ Args: { "object_name": string }; Returns: boolean
+                           },
+"current_org_id":
 { Args: Record<PropertyKey, never>; Returns: string
                            },
 "current_team_ids":
@@ -340,7 +361,11 @@ export type CompositeTypes<
   : never
 
 export const Constants = {
-  "public": {
+  "graphql_public": {
+          Enums: {
+            
+          }
+        },"public": {
           Enums: {
             
           }
