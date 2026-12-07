@@ -4,9 +4,7 @@
  * so we read the fetch() body ourselves and split it into events.
  */
 
-import { ApiError } from "@/lib/documents";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+import { API_URL, api, getToken, toApiError } from "@/lib/api";
 
 export type Citation = {
   n: number;
@@ -70,29 +68,30 @@ export type ChatEvent =
         timings_ms: Record<string, number>;
       };
     }
-  | { event: "error"; data: { message: string; retryable: boolean } };
+  | { event: "error"; data: { message: string; retryable: boolean } }
+  | { event: "title"; data: { conversation_id: string; title: string } };
 
-export type ChatRequest = { message: string; conversation_id?: string; team_id?: string };
-
-async function errorFrom(res: Response, fallback: string): Promise<ApiError> {
-  const detail = ((await res.json().catch(() => null)) as { detail?: unknown } | null)?.detail;
-  return new ApiError(typeof detail === "string" ? detail : `${fallback} (HTTP ${res.status})`, res.status);
-}
+export type ChatRequest = {
+  message: string;
+  conversation_id?: string;
+  team_id?: string;
+  document_ids?: string[]; // "ask about this document"
+  regenerate?: boolean; // ask the conversation's last question again, skipping the cache
+};
 
 /** Calls onEvent for every SSE event until the stream ends. Abort `signal` to stop (the server saves a partial answer). */
 export async function streamChat(
-  token: string,
   body: ChatRequest,
   onEvent: (event: ChatEvent) => void,
   signal: AbortSignal,
 ): Promise<void> {
   const res = await fetch(`${API_URL}/chat`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    headers: { Authorization: `Bearer ${await getToken()}`, "Content-Type": "application/json" },
     body: JSON.stringify(body),
     signal,
   });
-  if (!res.ok || !res.body) throw await errorFrom(res, "Chat failed");
+  if (!res.ok || !res.body) throw toApiError(res.status, await res.json().catch(() => null));
 
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
@@ -112,23 +111,14 @@ export async function streamChat(
   }
 }
 
-async function request<T>(token: string, path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, {
-    ...init,
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...init.headers },
-    cache: "no-store",
-  });
-  if (!res.ok) throw await errorFrom(res, "Request failed");
-  return (res.status === 204 ? undefined : await res.json()) as T;
-}
+export const listConversations = () => api<Conversation[]>("/conversations");
 
-export const listConversations = (token: string) => request<Conversation[]>(token, "/conversations");
+export const listMessages = (id: string) => api<StoredMessage[]>(`/conversations/${id}/messages`);
 
-export const listMessages = (token: string, id: string) =>
-  request<StoredMessage[]>(token, `/conversations/${id}/messages`);
+export const renameConversation = (id: string, title: string) =>
+  api<{ id: string; title: string }>(`/conversations/${id}`, { method: "PATCH", json: { title } });
 
-export const deleteConversation = (token: string, id: string) =>
-  request<void>(token, `/conversations/${id}`, { method: "DELETE" });
+export const deleteConversation = (id: string) => api<void>(`/conversations/${id}`, { method: "DELETE" });
 
-export const sendFeedback = (token: string, messageId: string, value: 1 | -1) =>
-  request<void>(token, `/messages/${messageId}/feedback`, { method: "PATCH", body: JSON.stringify({ value }) });
+export const sendFeedback = (messageId: string, value: 1 | -1, comment?: string) =>
+  api<void>(`/messages/${messageId}/feedback`, { method: "PATCH", json: { value, comment: comment || null } });

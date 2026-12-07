@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from core.rag.cache import SemanticCache, should_cache, team_scope
+from core.rag.cache import SemanticCache, cache_scope, should_cache, team_scope
 from core.rag.citations import Citation
 from tests.rag.fakes import MemoryCacheBackend, unit_vector
 
@@ -131,3 +131,38 @@ def test_what_may_be_cached() -> None:
     assert not should_cache(status="complete", has_relevant_results=False, uncited=False, cache_hit=False)
     assert not should_cache(status="complete", has_relevant_results=True, uncited=True, cache_hit=False)
     assert not should_cache(status="complete", has_relevant_results=True, uncited=False, cache_hit=True)
+
+
+async def test_document_scope_is_part_of_the_key() -> None:
+    """ "Ask about this document" and a question over the whole team never share an entry."""
+    backend = MemoryCacheBackend()
+    cache = SemanticCache(backend)
+    backend.docs[DOC] = V1
+    other_doc = uuid4()
+    assert cache_scope([TEAM_A], [DOC]) == cache_scope([TEAM_A], [DOC, DOC])
+    assert cache_scope([TEAM_A], [DOC, other_doc]) == cache_scope([TEAM_A], [other_doc, DOC])
+    assert cache_scope([TEAM_A]) != cache_scope([TEAM_A], [DOC])
+    await cache.store(
+        claims(TEAM_A), question="q", standalone_query="q", embedding=unit_vector(0), embedding_model="fake-embed",
+        answer="문서 한 개에서 [1].", citations=[citation()], team_ids=[TEAM_A], document_versions={DOC: V1},
+        model="m", document_ids=[DOC],
+    )
+    unscoped, _ = await cache.lookup(claims(TEAM_A), unit_vector(0), [TEAM_A], "fake-embed")
+    assert unscoped is None
+    other, _ = await cache.lookup(claims(TEAM_A), unit_vector(0), [TEAM_A], "fake-embed", document_ids=[other_doc])
+    assert other is None
+    scoped, _ = await cache.lookup(claims(TEAM_A), unit_vector(0), [TEAM_A], "fake-embed", document_ids=[DOC])
+    assert scoped is not None and scoped.entry.document_ids == [DOC]
+
+
+async def test_replace_removes_the_old_answer_for_the_same_question() -> None:
+    backend = MemoryCacheBackend()
+    cache = SemanticCache(backend)
+    old = await stored(cache, backend, [TEAM_A], unit_vector(0))
+    unrelated = await stored(cache, backend, [TEAM_A], unit_vector(4))
+    new = await cache.store(
+        claims(TEAM_A), question="q", standalone_query="q", embedding=unit_vector(0), embedding_model="fake-embed",
+        answer="새 답변 [1].", citations=[citation()], team_ids=[TEAM_A], document_versions={DOC: V1},
+        model="m", replace=True,
+    )
+    assert set(backend.rows) == {unrelated, new} and old not in backend.rows

@@ -1,15 +1,35 @@
 "use client";
 
+import { ChevronLeft, ChevronRight, Search, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 
-import { DocumentTable } from "@/components/documents/document-table";
-import { DocumentTextSheet } from "@/components/documents/document-text-sheet";
+import { DocumentTable, isBusy } from "@/components/documents/document-table";
 import { UploadDropzone, type UploadItem } from "@/components/documents/upload-dropzone";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { PageHeader } from "@/components/shell/page-header";
+import { RowsSkeleton } from "@/components/shell/skeletons";
 import {
-  ApiError,
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ApiError, errorMessage } from "@/lib/api";
+import {
+  ALLOWED_TYPES,
   type DocumentItem,
+  type DocumentPage,
+  type FileType,
+  MAX_UPLOAD_MB,
+  type PrecheckError,
+  bulkDeleteDocuments,
   deleteDocument,
   embedDocument,
   listDocuments,
@@ -17,180 +37,357 @@ import {
   reprocessDocument,
   uploadDocument,
 } from "@/lib/documents";
-import { createClient } from "@/lib/supabase/client";
+import { type MessageKey, useI18n } from "@/lib/i18n";
+import { useWorkspace } from "@/lib/workspace";
 
 const POLL_MS = 2000;
+const PAGE_SIZE = 20;
+const ANY = "__any__";
+const SORTS = ["created_at_desc", "created_at_asc", "title_asc", "title_desc", "file_size_desc", "file_size_asc"] as const;
+type Sort = (typeof SORTS)[number];
+type StatusFilter = "ready" | "processing" | "failed";
 
-type Team = { id: string; name: string };
-
-/** The user's current access token (supabase-js refreshes it when needed). */
-async function getToken(): Promise<string> {
-  const { data } = await createClient().auth.getSession();
-  if (!data.session) throw new ApiError("Your session expired. Please log in again.", 401);
-  return data.session.access_token;
+function useDebounced<T>(value: T, ms: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return debounced;
 }
 
-type LoadResult = { ok: true; documents: DocumentItem[] } | { ok: false; error: string };
+export function DocumentsView() {
+  const { t } = useI18n();
+  const { teams, teamId } = useWorkspace();
 
-async function fetchDocuments(teamId: string): Promise<LoadResult> {
-  try {
-    return { ok: true, documents: await listDocuments(await getToken(), teamId) };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Could not load documents." };
+  // Filters (page goes back to 1 whenever a filter or the team changes).
+  const [name, setName] = useState("");
+  const q = useDebounced(name, 300);
+  const [fileType, setFileType] = useState<FileType | null>(null);
+  const [status, setStatus] = useState<StatusFilter | null>(null);
+  const [sort, setSort] = useState<Sort>("created_at_desc");
+  const [page, setPage] = useState(1);
+  const filterKey = `${teamId}|${q}|${fileType}|${status}|${sort}`;
+  const [pageFor, setPageFor] = useState(filterKey);
+  if (pageFor !== filterKey) {
+    // Reset during render (React's recommended way to reset state when an input changes).
+    setPageFor(filterKey);
+    setPage(1);
   }
-}
 
-export function DocumentsView({ teams }: { teams: Team[] }) {
-  const [teamId, setTeamId] = useState(teams[0].id);
-  const [documents, setDocuments] = useState<DocumentItem[]>([]);
+  const [data, setData] = useState<{ key: string; page: DocumentPage } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirm, setConfirm] = useState<{ kind: "one"; doc: DocumentItem } | { kind: "bulk"; ids: string[] } | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [uploads, setUploads] = useState<UploadItem[]>([]);
-  const [viewing, setViewing] = useState<DocumentItem | null>(null);
+  const [uploadTeam, setUploadTeam] = useState(teams[0]?.id ?? "");
   const uploadSeq = useRef(0);
+  const requestKey = `${filterKey}|${page}`;
 
-  const apply = useCallback((result: LoadResult) => {
-    if (result.ok) {
-      setDocuments(result.documents);
-      setLoadError(null);
-    } else {
-      setLoadError(result.error);
-    }
-    setLoaded(true);
-  }, []);
-
-  const refresh = useCallback(async () => apply(await fetchDocuments(teamId)), [teamId, apply]);
-
-  // Load when the team changes. A slow answer for a previous team is ignored.
+  // Load the current page. A slow answer for older filters is ignored.
   useEffect(() => {
     let stale = false;
-    void fetchDocuments(teamId).then((result) => !stale && apply(result));
+    const [field, order] = splitSort(sort);
+    listDocuments({ teamId, q, fileType, status, sort: field, order, page, pageSize: PAGE_SIZE })
+      .then((result) => {
+        if (stale) return;
+        setData({ key: requestKey, page: result });
+        setLoadError(null);
+      })
+      .catch((err: unknown) => !stale && setLoadError(errorMessage(err, t("common.unknownError"))));
     return () => {
       stale = true;
     };
-  }, [teamId, apply]);
+    // `reload` forces a refresh after actions and while polling.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestKey, reload]);
 
-  // Poll every 2 s, but only while something is still being processed or embedded.
-  const busy = documents.some(
-    (d) => d.status === "processing" || d.status === "uploading" || d.embedding_status === "embedding",
-  );
+  const refresh = useCallback(() => setReload((n) => n + 1), []);
+  const current = data?.page ?? null;
+  const loading = data?.key !== requestKey && !loadError;
+
+  // Poll every 2 s, but only while something on this page is still being processed or embedded.
+  const busy = current?.items.some(isBusy) ?? false;
   useEffect(() => {
     if (!busy) return;
-    const timer = setInterval(() => void refresh(), POLL_MS);
+    const timer = setInterval(refresh, POLL_MS);
     return () => clearInterval(timer);
   }, [busy, refresh]);
+
+  const targetTeam = teamId ?? (teams.some((team) => team.id === uploadTeam) ? uploadTeam : (teams[0]?.id ?? ""));
+
+  // --- uploads ---------------------------------------------------------------------------
+
+  const precheckText = (e: PrecheckError): string =>
+    e.key === "wrongType"
+      ? t("docs.upload.wrongType", { ext: e.ext, allowed: ALLOWED_TYPES.join(", ").toUpperCase() })
+      : e.key === "tooBig"
+        ? t("docs.upload.tooBig", { mb: MAX_UPLOAD_MB })
+        : t("docs.upload.empty");
 
   const updateUpload = (key: number, patch: Partial<UploadItem>) =>
     setUploads((items) => items.map((u) => (u.key === key ? { ...u, ...patch } : u)));
 
   async function handleFiles(files: File[]) {
-    const targetTeam = teamId;
-    const items = files.map((file) => ({
-      key: ++uploadSeq.current,
-      name: file.name.normalize("NFC"),
-      progress: 0,
-      error: precheck(file),
-      done: false,
-    }));
+    const team = targetTeam;
+    const items: UploadItem[] = files.map((file) => {
+      const problem = precheck(file);
+      return { key: ++uploadSeq.current, name: file.name.normalize("NFC"), progress: 0, error: problem && precheckText(problem), done: false };
+    });
     setUploads((prev) => [...items, ...prev].slice(0, 20));
-
+    let ok = 0;
     await Promise.all(
       files.map(async (file, i) => {
         const item = items[i];
         if (item.error) return;
         try {
-          const token = await getToken();
-          await uploadDocument(token, targetTeam, file, (p) => updateUpload(item.key, { progress: p }));
+          await uploadDocument(team, file, (p) => updateUpload(item.key, { progress: p }));
           updateUpload(item.key, { progress: 100, done: true });
+          ok += 1;
         } catch (err) {
           const message =
             err instanceof ApiError && err.status === 409
-              ? `Duplicate: ${err.message}`
-              : err instanceof Error
-                ? err.message
-                : "Upload failed.";
+              ? t("docs.upload.duplicate", { message: err.message })
+              : errorMessage(err, t("docs.upload.failed"));
           updateUpload(item.key, { error: message });
         }
       }),
     );
-    if (targetTeam === teamId) await refresh();
+    if (ok > 0) toast.success(t("docs.upload.uploaded", { n: ok }));
+    refresh();
   }
+
+  // --- row actions -----------------------------------------------------------------------
 
   async function handleReprocess(doc: DocumentItem) {
     try {
-      await reprocessDocument(await getToken(), doc.id);
+      await reprocessDocument(doc.id);
+      toast.success(t("docs.actions.reprocessed"));
+    } catch (err) {
+      toast.error(errorMessage(err, t("common.unknownError")));
     } finally {
-      await refresh();
+      refresh();
     }
   }
 
   async function handleRetryIndexing(doc: DocumentItem) {
     try {
-      await embedDocument(await getToken(), doc.id);
+      await embedDocument(doc.id);
+      toast.success(t("docs.index.started"));
+    } catch (err) {
+      toast.error(errorMessage(err, t("common.unknownError")));
     } finally {
-      await refresh(); // errors go back to the row, which shows them
+      refresh();
     }
   }
 
-  async function handleDelete(doc: DocumentItem) {
-    await deleteDocument(await getToken(), doc.id);
-    if (viewing?.id === doc.id) setViewing(null);
-    await refresh();
+  function select(ids: string[], on: boolean) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      ids.forEach((id) => (on ? next.add(id) : next.delete(id)));
+      return next;
+    });
   }
 
-  return (
-    <div className="flex flex-col gap-6">
-      <div className="flex items-center gap-3">
-        <span className="text-sm text-muted-foreground">Team</span>
-        <Select
-          items={Object.fromEntries(teams.map((t) => [t.id, t.name]))}
-          value={teamId}
-          onValueChange={(value) => {
-            if (!value || value === teamId) return;
-            setLoaded(false);
-            setTeamId(value);
-          }}
-        >
-          <SelectTrigger className="min-w-48" aria-label="Team">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {teams.map((t) => (
-              <SelectItem key={t.id} value={t.id}>
-                {t.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+  async function confirmDelete() {
+    if (!confirm) return;
+    setDeleting(true);
+    try {
+      if (confirm.kind === "one") {
+        await deleteDocument(confirm.doc.id);
+        select([confirm.doc.id], false);
+        toast.success(t("docs.actions.deleted"));
+      } else {
+        const result = await bulkDeleteDocuments(confirm.ids);
+        select(result.deleted, false);
+        if (result.deleted.length) toast.success(t("docs.list.bulkDone", { n: result.deleted.length }));
+        if (result.failed.length) toast.error(t("docs.list.bulkFailed", { n: result.failed.length }));
+      }
+      setConfirm(null);
+    } catch (err) {
+      toast.error(errorMessage(err, t("common.unknownError")));
+    } finally {
+      setDeleting(false);
+      refresh();
+    }
+  }
 
-      <UploadDropzone uploads={uploads} onFiles={handleFiles} onClear={() => setUploads([])} />
+  // --- render ----------------------------------------------------------------------------
+
+  const pages = current ? Math.max(1, Math.ceil(current.total / PAGE_SIZE)) : 1;
+  const filtered = Boolean(q || fileType || status);
+  const selectedIds = [...selected];
+
+  return (
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 p-4 sm:p-8">
+      <PageHeader title={t("docs.title")} subtitle={t("docs.subtitle")} />
+
+      <UploadDropzone
+        uploads={uploads}
+        onFiles={(files) => void handleFiles(files)}
+        onClear={() => setUploads([])}
+        teams={teams}
+        targetTeamId={targetTeam}
+        onTargetTeam={setUploadTeam}
+        pickTeam={teamId === null && teams.length > 1}
+      />
 
       <Card>
         <CardHeader>
-          <CardTitle>Files</CardTitle>
+          <CardTitle>{t("docs.list.title")}</CardTitle>
           <CardDescription>
-            {busy ? "Processing… this list refreshes every 2 seconds." : "Only members of this team can see these files."}
+            {busy ? t("docs.list.refreshing") : current ? t("docs.list.total", { n: current.total }) : t("common.loading")}
           </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-48 flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={t("docs.list.filterName")}
+                aria-label={t("docs.list.filterName")}
+                className="h-8 pl-8"
+              />
+            </div>
+            <FilterSelect
+              label={t("docs.list.allTypes")}
+              value={fileType ?? ANY}
+              options={[[ANY, t("docs.list.allTypes")], ...ALLOWED_TYPES.map((type) => [type, type.toUpperCase()] as [string, string])]}
+              onChange={(v) => setFileType(v === ANY ? null : (v as FileType))}
+            />
+            <FilterSelect
+              label={t("docs.list.allStatuses")}
+              value={status ?? ANY}
+              options={[
+                [ANY, t("docs.list.allStatuses")],
+                ["ready", t("docs.status.ready")],
+                ["processing", t("docs.status.processing")],
+                ["failed", t("docs.status.failed")],
+              ]}
+              onChange={(v) => setStatus(v === ANY ? null : (v as StatusFilter))}
+            />
+            <FilterSelect
+              label={t("docs.list.sortBy")}
+              value={sort}
+              options={SORTS.map((s) => [s, t(`docs.list.sort.${s}` as MessageKey)] as [string, string])}
+              onChange={(v) => setSort(v as Sort)}
+            />
+          </div>
+
+          {selected.size > 0 && (
+            <div className="flex items-center gap-3 rounded-lg bg-muted px-3 py-2 text-sm">
+              <span>{t("docs.list.selected", { n: selected.size })}</span>
+              <Button size="sm" variant="destructive" className="ml-auto" onClick={() => setConfirm({ kind: "bulk", ids: selectedIds })}>
+                <Trash2 />
+                {t("docs.list.deleteSelected")}
+              </Button>
+            </div>
+          )}
+
           {loadError ? (
             <p className="text-sm text-destructive">{loadError}</p>
-          ) : !loaded ? (
-            <p className="text-sm text-muted-foreground">Loading…</p>
-          ) : (
-            <DocumentTable
-              documents={documents}
-              onView={setViewing}
-              onReprocess={handleReprocess}
-              onRetryIndexing={handleRetryIndexing}
-              onDelete={handleDelete}
-            />
+          ) : loading && !current ? (
+            <RowsSkeleton rows={5} />
+          ) : current && current.items.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">
+              {filtered ? t("docs.list.emptyFiltered") : t("docs.list.empty")}
+            </p>
+          ) : current ? (
+            <div className={loading ? "opacity-60 transition-opacity" : undefined}>
+              <DocumentTable
+                documents={current.items}
+                showTeam={teamId === null && teams.length > 1}
+                selected={selected}
+                onSelect={select}
+                onReprocess={handleReprocess}
+                onRetryIndexing={handleRetryIndexing}
+                onDelete={(doc) => setConfirm({ kind: "one", doc })}
+              />
+            </div>
+          ) : null}
+
+          {current && current.total > PAGE_SIZE && (
+            <div className="flex items-center justify-end gap-2 text-sm">
+              <span className="text-muted-foreground">{t("docs.list.page", { page, pages })}</span>
+              <Button
+                size="icon-sm"
+                variant="outline"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => p - 1)}
+                aria-label={t("docs.list.prev")}
+              >
+                <ChevronLeft />
+              </Button>
+              <Button
+                size="icon-sm"
+                variant="outline"
+                disabled={page >= pages}
+                onClick={() => setPage((p) => p + 1)}
+                aria-label={t("docs.list.next")}
+              >
+                <ChevronRight />
+              </Button>
+            </div>
           )}
         </CardContent>
       </Card>
 
-      <DocumentTextSheet document={viewing} getToken={getToken} onClose={() => setViewing(null)} />
+      <AlertDialog open={confirm !== null} onOpenChange={(open) => !open && !deleting && setConfirm(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {confirm?.kind === "bulk" ? t("docs.list.bulkTitle", { n: confirm.ids.length }) : t("docs.actions.deleteTitle")}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirm?.kind === "bulk"
+                ? t("docs.list.bulkBody")
+                : t("docs.actions.deleteBody", { title: confirm?.kind === "one" ? confirm.doc.title : "" })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>{t("common.cancel")}</AlertDialogCancel>
+            <Button variant="destructive" onClick={() => void confirmDelete()} disabled={deleting}>
+              {deleting ? t("docs.actions.deleting") : t("common.delete")}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
+  );
+}
+
+function splitSort(sort: Sort): ["created_at" | "title" | "file_size", "asc" | "desc"] {
+  const order = sort.endsWith("_asc") ? "asc" : "desc";
+  return [sort.replace(/_(asc|desc)$/, "") as "created_at" | "title" | "file_size", order];
+}
+
+function FilterSelect({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: [string, string][];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Select items={Object.fromEntries(options)} value={value} onValueChange={(v) => v && onChange(v)}>
+      <SelectTrigger size="sm" className="min-w-32" aria-label={label}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map(([v, text]) => (
+          <SelectItem key={v} value={v}>
+            {text}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }

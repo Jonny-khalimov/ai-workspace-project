@@ -1,8 +1,9 @@
 """Semantic answer cache (shared core).
 
 Key   = embedding of the STANDALONE query (after the search rewrite, so "그럼 3년이면요?"
-        and "3년 근무하면 연차 며칠?" can share an entry) + the EXACT set of team ids.
-Hit   = same team scope AND same embedding model AND cosine similarity >= threshold (0.95)
+        and "3년 근무하면 연차 며칠?" can share an entry) + the scope: the EXACT set of team
+        ids AND the exact set of documents the question was limited to (none = whole teams).
+Hit   = same scope AND same embedding model AND cosine similarity >= threshold (0.95)
         AND not expired AND every cited document is unchanged (same updated_at).
 Store = only complete answers with valid citations that came from relevant search results.
 
@@ -33,6 +34,13 @@ def team_scope(team_ids: Sequence[UUID]) -> str:
     return ",".join(sorted({str(t) for t in team_ids}))
 
 
+def cache_scope(team_ids: Sequence[UUID], document_ids: Sequence[UUID] | None = None) -> str:
+    """The full lookup key: teams AND documents. "docs:*" = not limited to documents, so an
+    answer about ONE document and an answer over the whole team never share an entry."""
+    docs = ",".join(sorted({str(d) for d in document_ids})) if document_ids else "*"
+    return f"teams:{team_scope(team_ids)}|docs:{docs}"
+
+
 def should_cache(*, status: str, has_relevant_results: bool, uncited: bool, cache_hit: bool) -> bool:
     """Never cache "not found", stopped or failed answers, answers without valid citations,
     or answers that came from the cache themselves."""
@@ -52,6 +60,7 @@ class CacheEntry:
     created_at: datetime
     expires_at: datetime
     hit_count: int = 0
+    document_ids: list[UUID] = field(default_factory=list)  # the question's document scope
 
 
 @dataclass(frozen=True)
@@ -66,6 +75,7 @@ class NewCacheEntry:
     document_versions: dict[UUID, datetime]
     model: str | None
     expires_at: datetime
+    document_ids: list[UUID] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -127,10 +137,16 @@ class SemanticCache:
         self._now = now
 
     async def lookup(
-        self, claims: Claims, vector: Sequence[float], team_ids: Sequence[UUID], embedding_model: str
+        self,
+        claims: Claims,
+        vector: Sequence[float],
+        team_ids: Sequence[UUID],
+        embedding_model: str,
+        document_ids: Sequence[UUID] | None = None,
     ) -> tuple[CacheHit | None, LookupReport]:
         report = LookupReport()
-        matches = await self.backend.nearest(claims, vector, team_scope(team_ids), embedding_model, limit=3)
+        scope = cache_scope(team_ids, document_ids)
+        matches = await self.backend.nearest(claims, vector, scope, embedding_model, limit=3)
         if matches:
             report.similarity = round(matches[0].similarity, 4)
         for match in matches:
@@ -165,11 +181,20 @@ class SemanticCache:
         team_ids: Sequence[UUID],
         document_versions: dict[UUID, datetime],
         model: str | None,
+        document_ids: Sequence[UUID] | None = None,
+        replace: bool = False,
     ) -> UUID | None:
+        """Save a good answer. replace=True (the user pressed "regenerate") first deletes the
+        entries that would have matched this question, so the old answer is not served again."""
         cited = {c.document_id for c in citations}
         versions = {doc: v for doc, v in document_versions.items() if doc in cited}
         if not citations or cited - versions.keys():
             return None  # we must know the version of every cited document to invalidate later
+        if replace:
+            scope = cache_scope(team_ids, document_ids)
+            for match in await self.backend.nearest(claims, embedding, scope, embedding_model, limit=10):
+                if match.similarity >= self.threshold:
+                    await self.backend.delete(claims, match.entry.id)
         entry = NewCacheEntry(
             question=question,
             standalone_query=standalone_query,
@@ -181,6 +206,7 @@ class SemanticCache:
             document_versions=versions,
             model=model,
             expires_at=self._now() + self.ttl,
+            document_ids=sorted(set(document_ids or []), key=str),
         )
         return await self.backend.insert(claims, entry)
 
@@ -201,6 +227,7 @@ def _entry(row: dict[str, Any]) -> CacheEntry:
         created_at=row["created_at"],
         expires_at=row["expires_at"],
         hit_count=row["hit_count"],
+        document_ids=list(row["document_ids"] or []),
     )
 
 
@@ -214,7 +241,7 @@ class PgCacheBackend:
     async def nearest(
         self, claims: Claims, vector: Sequence[float], scope: str, embedding_model: str, limit: int
     ) -> list[CacheMatch]:
-        # Exact similarity over this scope's entries (filtered by the team_scope index).
+        # Exact similarity over this scope's entries (filtered by the scope index).
         # Ordering by `1 - distance` (not by `embedding <=> q`) keeps the HNSW index out on
         # purpose: a filtered HNSW scan can miss rows, an exact scan over one scope cannot.
         async with user_connection(self.pool, claims) as conn:
@@ -222,7 +249,7 @@ class PgCacheBackend:
                 """
                 select *, 1 - (embedding <=> %(vector)s::extensions.vector) as similarity
                 from public.answer_cache
-                where team_scope = %(scope)s and embedding_model = %(model)s
+                where scope = %(scope)s and embedding_model = %(model)s
                 order by similarity desc
                 limit %(limit)s
                 """,
@@ -257,15 +284,16 @@ class PgCacheBackend:
             cur = await conn.execute(
                 """
                 insert into public.answer_cache
-                    (org_id, team_ids, team_scope, question, standalone_query, embedding, embedding_model,
-                     answer, citations, cited_document_ids, document_versions, model, expires_at)
-                values (public.current_org_id(), %s, %s, %s, %s, %s::extensions.vector, %s,
-                        %s, %s, %s, %s, %s, %s)
+                    (org_id, team_ids, scope, document_ids, question, standalone_query, embedding,
+                     embedding_model, answer, citations, cited_document_ids, document_versions, model, expires_at)
+                values (public.current_org_id(), %s, %s, %s, %s, %s, %s::extensions.vector,
+                        %s, %s, %s, %s, %s, %s, %s)
                 returning id
                 """,
                 (
                     entry.team_ids,
-                    team_scope(entry.team_ids),
+                    cache_scope(entry.team_ids, entry.document_ids),
+                    entry.document_ids,
                     entry.question,
                     entry.standalone_query,
                     to_pgvector(entry.embedding),

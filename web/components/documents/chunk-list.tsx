@@ -6,6 +6,7 @@ import { type Ref, useEffect, useRef, useState } from "react";
 import { MarkdownTable } from "@/components/documents/markdown-table";
 import { Badge } from "@/components/ui/badge";
 import type { ChunkItem } from "@/lib/documents";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 /**
@@ -14,16 +15,17 @@ import { cn } from "@/lib/utils";
  * so it is easy to see where each chunk really starts and ends.
  */
 export function ChunkList({ chunks, focusChunkId = null }: { chunks: ChunkItem[]; focusChunkId?: string | null }) {
+  const { t } = useI18n();
   const [showTerms, setShowTerms] = useState(false);
   const focusRef = useRef<HTMLElement | null>(null);
 
-  // Opened from a search result: bring that chunk into view.
+  // Opened from a citation or search result: bring that chunk into view.
   useEffect(() => {
     focusRef.current?.scrollIntoView({ block: "center" });
   }, [focusChunkId, chunks]);
 
   if (chunks.length === 0) {
-    return <p className="text-sm text-muted-foreground">No chunks. Reprocess the document to create them.</p>;
+    return <p className="text-sm text-muted-foreground">{t("doc.noChunks")}</p>;
   }
   const tables = chunks.filter((c) => c.chunk_type === "table").length;
   const sizes = chunks.map((c) => c.char_count ?? 0);
@@ -32,8 +34,8 @@ export function ChunkList({ chunks, focusChunkId = null }: { chunks: ChunkItem[]
   return (
     <div className="flex flex-col gap-3">
       <p className="text-xs text-muted-foreground">
-        {chunks.length} chunks · {tables} table · avg {avg} chars · max {Math.max(...sizes)} chars ·{" "}
-        <span className="text-muted-foreground/60">lighter text = overlap from the previous chunk, or a table&apos;s context</span>
+        {t("doc.chunkStats", { n: chunks.length, tables, avg, max: Math.max(...sizes) })} ·{" "}
+        <span className="text-muted-foreground/60">{t("doc.chunkLegend")}</span>
       </p>
       <label className="flex w-fit cursor-pointer items-center gap-2 text-xs text-muted-foreground">
         <input
@@ -42,7 +44,7 @@ export function ChunkList({ chunks, focusChunkId = null }: { chunks: ChunkItem[]
           checked={showTerms}
           onChange={(e) => setShowTerms(e.target.checked)}
         />
-        Show search terms (what the keyword index stores for each chunk)
+        {t("doc.showTerms")}
       </label>
       {chunks.map((chunk) => (
         <ChunkCard
@@ -65,6 +67,7 @@ type ChunkCardProps = {
 };
 
 function ChunkCard({ chunk, showTerms, focused, ref }: ChunkCardProps) {
+  const { t } = useI18n();
   // Repeated text is shown lighter: the overlap copied from the previous chunk (inside
   // `content`), or a table's caption (stored separately in `context`, not part of the table).
   const overlap = chunk.content.slice(0, chunk.overlap_chars).trimEnd();
@@ -93,7 +96,7 @@ function ChunkCard({ chunk, showTerms, focused, ref }: ChunkCardProps) {
       </header>
 
       {chunk.heading_path.length > 0 && (
-        <nav aria-label="Heading path" className="flex flex-wrap items-center gap-0.5 px-3 pt-2 text-xs text-muted-foreground">
+        <nav aria-label={t("doc.headingPath")} className="flex flex-wrap items-center gap-0.5 px-3 pt-2 text-xs text-muted-foreground">
           {chunk.heading_path.map((title, i) => (
             <span key={i} className="flex items-center gap-0.5">
               {i > 0 && <ChevronRight className="size-3" />}
@@ -118,7 +121,7 @@ function ChunkCard({ chunk, showTerms, focused, ref }: ChunkCardProps) {
         {showTerms && (
           <p className="flex gap-1.5 rounded-md bg-muted px-2 py-1.5 font-mono text-xs leading-relaxed text-muted-foreground">
             <Search className="mt-0.5 size-3 shrink-0" aria-label="search terms" />
-            <span className="break-all">{chunk.search_terms || "(none yet: reprocess to index keywords)"}</span>
+            <span className="break-all">{chunk.search_terms || t("doc.noTerms")}</span>
           </p>
         )}
       </div>

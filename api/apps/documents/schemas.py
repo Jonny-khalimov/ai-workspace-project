@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 type DocumentStatus = Literal["uploading", "processing", "ready", "failed"]
 type ProcessingStage = Literal[
@@ -75,3 +75,28 @@ class ChunkOut(BaseModel):
             context=metadata.get("context"),
             search_terms=row.get("content_morphs"),
         )
+
+
+class DocumentPage(BaseModel):
+    items: list[DocumentOut]
+    total: int  # matching documents over all pages
+    page: int
+    page_size: int
+
+
+class FileUrlOut(BaseModel):
+    url: str
+    expires_in: int  # seconds
+
+
+class BulkDeleteRequest(BaseModel):
+    document_ids: list[UUID] = Field(min_length=1, max_length=100)
+
+
+class BulkDeleteResult(BaseModel):
+    deleted: list[UUID]
+    failed: list[UUID]  # not found / no access / storage error
+
+
+class SuggestionsOut(BaseModel):
+    questions: list[str]

@@ -57,6 +57,29 @@ class StorageClient:
         _raise_for_status(response)
         return response.content
 
+    async def create_signed_url(
+        self, path: str, *, expires_in_s: int, access_token: str, download_name: str | None = None
+    ) -> str:
+        """A short-lived URL anyone holding it can open (the browser needs no token).
+
+        Created AS THE USER: Storage checks the user's SELECT policy on the object first, so a
+        user can only get links for files they could read anyway. `download_name` makes the
+        browser save the file under that name instead of showing it.
+        """
+        response = await self._http.post(
+            self._url("sign", self._bucket, path),
+            json={"expiresIn": expires_in_s},
+            headers=self._headers(access_token),
+        )
+        _raise_for_status(response)
+        signed = str(response.json().get("signedURL") or response.json().get("signedUrl") or "")
+        if not signed:
+            raise StorageError(502, "Storage returned no signed URL")
+        url = f"{self._base.removesuffix('/object')}{signed}"
+        if download_name:
+            url += ("&" if "?" in url else "?") + "download=" + quote(download_name, safe="")
+        return url
+
     async def remove(self, paths: list[str], *, access_token: str) -> None:
         response = await self._http.request(
             "DELETE",

@@ -1,0 +1,259 @@
+"use client";
+
+import {
+  Check,
+  ChevronsUpDown,
+  FileText,
+  Languages,
+  LogOut,
+  Menu,
+  MessagesSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+  Sparkles,
+  Users,
+} from "lucide-react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { type ReactNode, useState, useSyncExternalStore } from "react";
+
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { type MessageKey, useI18n } from "@/lib/i18n";
+import { createClient } from "@/lib/supabase/client";
+import { cn } from "@/lib/utils";
+import { useWorkspace } from "@/lib/workspace";
+
+type NavItem = { href: string; label: MessageKey; icon: typeof MessagesSquare; adminOnly?: boolean };
+
+const NAV: NavItem[] = [
+  { href: "/workspace/chat", label: "nav.chat", icon: MessagesSquare },
+  { href: "/workspace/search", label: "nav.search", icon: Search },
+  { href: "/workspace/documents", label: "nav.documents", icon: FileText },
+  { href: "/workspace/teams", label: "nav.teams", icon: Users, adminOnly: true },
+];
+
+// Collapsed sidebar: remembered in localStorage (same pattern as the locale).
+const COLLAPSED_KEY = "workspace.sidebarCollapsed";
+const collapseListeners = new Set<() => void>();
+const readCollapsed = () => {
+  try {
+    return localStorage.getItem(COLLAPSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+function writeCollapsed(value: boolean) {
+  try {
+    localStorage.setItem(COLLAPSED_KEY, value ? "1" : "0");
+  } catch {
+    // not remembered
+  }
+  collapseListeners.forEach((l) => l());
+}
+const subscribeCollapsed = (l: () => void) => {
+  collapseListeners.add(l);
+  return () => collapseListeners.delete(l);
+};
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const { t } = useI18n();
+  const collapsed = useSyncExternalStore(subscribeCollapsed, readCollapsed, () => false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  return (
+    <div className="flex h-dvh w-full overflow-hidden bg-background">
+      {/* Desktop sidebar */}
+      <aside
+        className={cn(
+          "hidden shrink-0 flex-col border-r bg-muted/30 transition-[width] duration-200 md:flex",
+          collapsed ? "w-16" : "w-60",
+        )}
+      >
+        <div className={cn("flex h-14 items-center gap-2 border-b px-3", collapsed && "justify-center px-0")}>
+          <Logo showName={!collapsed} />
+        </div>
+        <NavLinks collapsed={collapsed} />
+        <div className={cn("border-t p-2", collapsed && "flex justify-center")}>
+          <Button
+            variant="ghost"
+            size={collapsed ? "icon-sm" : "sm"}
+            className={cn(!collapsed && "w-full justify-start")}
+            onClick={() => writeCollapsed(!collapsed)}
+            aria-label={collapsed ? t("nav.expand") : t("nav.collapse")}
+            title={collapsed ? t("nav.expand") : t("nav.collapse")}
+          >
+            {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+            {!collapsed && t("nav.collapse")}
+          </Button>
+        </div>
+      </aside>
+
+      {/* Mobile drawer */}
+      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+        <SheetContent side="left" className="w-64 gap-0 p-0">
+          <SheetTitle className="flex h-14 items-center border-b px-3">
+            <Logo showName />
+          </SheetTitle>
+          <NavLinks collapsed={false} onNavigate={() => setDrawerOpen(false)} />
+        </SheetContent>
+      </Sheet>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3 sm:px-4">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="md:hidden"
+            onClick={() => setDrawerOpen(true)}
+            aria-label={t("nav.openMenu")}
+          >
+            <Menu />
+          </Button>
+          <TeamSwitcher />
+          <div className="ml-auto">
+            <UserMenu />
+          </div>
+        </header>
+        <main className="flex min-h-0 flex-1 flex-col overflow-y-auto">{children}</main>
+      </div>
+    </div>
+  );
+}
+
+function Logo({ showName }: { showName: boolean }) {
+  const { t } = useI18n();
+  const { withTeam } = useWorkspace();
+  return (
+    <Link href={withTeam("/workspace/chat")} className="flex items-center gap-2 font-semibold" aria-label={t("app.name")}>
+      <span className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+        <Sparkles className="size-4" />
+      </span>
+      {showName && <span className="truncate">{t("app.name")}</span>}
+    </Link>
+  );
+}
+
+function NavLinks({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
+  const { t } = useI18n();
+  const { me, withTeam } = useWorkspace();
+  const pathname = usePathname();
+  return (
+    <nav className="flex flex-1 flex-col gap-1 p-2" aria-label={t("nav.main")}>
+      {NAV.filter((item) => !item.adminOnly || me.role === "admin").map((item) => {
+        const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+        const Icon = item.icon;
+        return (
+          <Link
+            key={item.href}
+            href={withTeam(item.href)}
+            onClick={onNavigate}
+            aria-current={active ? "page" : undefined}
+            title={collapsed ? t(item.label) : undefined}
+            className={cn(
+              "flex h-9 items-center gap-3 rounded-md px-3 text-sm transition-colors hover:bg-muted",
+              active ? "bg-primary/10 font-medium text-primary" : "text-muted-foreground hover:text-foreground",
+              collapsed && "justify-center px-0",
+            )}
+          >
+            <Icon className="size-4 shrink-0" />
+            {collapsed ? <span className="sr-only">{t(item.label)}</span> : t(item.label)}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
+const ALL = "__all__";
+
+function TeamSwitcher() {
+  const { t } = useI18n();
+  const { teams, teamId, setTeamId } = useWorkspace();
+  const items = { [ALL]: t("common.allTeams"), ...Object.fromEntries(teams.map((team) => [team.id, team.name])) };
+  return (
+    <Select items={items} value={teamId ?? ALL} onValueChange={(value) => setTeamId(!value || value === ALL ? null : value)}>
+      <SelectTrigger size="sm" className="min-w-36 max-w-56" aria-label={t("common.team")}>
+        <Users className="size-3.5 text-muted-foreground" />
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={ALL}>{t("common.allTeams")}</SelectItem>
+        {teams.map((team) => (
+          <SelectItem key={team.id} value={team.id}>
+            {team.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function UserMenu() {
+  const { t, locale, setLocale } = useI18n();
+  const { me } = useWorkspace();
+  const router = useRouter();
+  const [loggingOut, setLoggingOut] = useState(false);
+  const name = me.fullName || me.email || "?";
+
+  async function logout() {
+    setLoggingOut(true);
+    await createClient().auth.signOut(); // clears the session cookies
+    router.replace("/login");
+    router.refresh();
+  }
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={<Button variant="ghost" size="sm" className="gap-2 px-2" aria-label={t("user.menu")} />}
+      >
+        <span className="flex size-7 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
+          {name.slice(0, 1).toUpperCase()}
+        </span>
+        <span className="hidden max-w-40 truncate text-sm sm:inline">{name}</span>
+        <ChevronsUpDown className="size-3.5 text-muted-foreground" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-60">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel className="flex flex-col gap-0.5 py-1.5">
+            <span className="truncate text-sm font-medium text-foreground">{name}</span>
+            <span className="truncate">
+              {me.orgName} · {t(`user.role.${me.role}`)}
+            </span>
+            {me.email && me.fullName && <span className="truncate">{me.email}</span>}
+          </DropdownMenuLabel>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel className="flex items-center gap-1.5">
+            <Languages className="size-3.5" />
+            {t("user.language")}
+          </DropdownMenuLabel>
+          {(["ko", "en"] as const).map((l) => (
+            <DropdownMenuItem key={l} onClick={() => setLocale(l)} closeOnClick={false}>
+              <Check className={cn("size-4", locale === l ? "opacity-100" : "opacity-0")} />
+              {l === "ko" ? t("user.korean") : t("user.english")}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onClick={() => void logout()} disabled={loggingOut}>
+          <LogOut />
+          {loggingOut ? t("user.loggingOut") : t("user.logout")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}

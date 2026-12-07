@@ -1,40 +1,32 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useI18n } from "@/lib/i18n";
 import { createClient } from "@/lib/supabase/client";
 
 type Mode = "login" | "signup";
 
-const TEXT = {
-  login: {
-    title: "Log in",
-    description: "Welcome back to AI Workspace.",
-    submit: "Log in",
-    switchText: "No account yet?",
-    switchLink: { href: "/signup", label: "Sign up" },
-  },
-  signup: {
-    title: "Create your workspace",
-    description: "You will be the admin of your company's workspace.",
-    submit: "Sign up",
-    switchText: "Already have an account?",
-    switchLink: { href: "/login", label: "Log in" },
-  },
-} as const;
-
+/**
+ * Login / signup. With ?invite=<token> (from /invite/<token>):
+ * - signup sends the token in the signup metadata instead of a company name; the database
+ *   trigger then adds the new user to the inviting company (no new organization is created);
+ * - login goes back to the invite page, where the logged-in user presses "Join".
+ */
 export function AuthForm({ mode }: { mode: Mode }) {
+  const { t } = useI18n();
   const router = useRouter();
+  const invite = useSearchParams().get("invite");
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  const text = TEXT[mode];
+  const withInvite = (path: string) => (invite ? `${path}?invite=${encodeURIComponent(invite)}` : path);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -52,12 +44,12 @@ export function AuthForm({ mode }: { mode: Mode }) {
         ? await supabase.auth.signUp({
             email,
             password,
-            // Read by the database trigger that creates the org, team and profile.
+            // Read by the database trigger (handle_new_user): a company name creates a new
+            // organization; an invite token joins the inviting one instead.
             options: {
-              data: {
-                full_name: String(form.get("full_name")),
-                company_name: String(form.get("company_name")),
-              },
+              data: invite
+                ? { full_name: String(form.get("full_name")), invite_token: invite }
+                : { full_name: String(form.get("full_name")), company_name: String(form.get("company_name")) },
             },
           })
         : await supabase.auth.signInWithPassword({ email, password });
@@ -70,32 +62,35 @@ export function AuthForm({ mode }: { mode: Mode }) {
     }
     if (!data.session) {
       // Only happens if email confirmation is turned on.
-      setInfo("Check your email to confirm your account.");
+      setInfo(t("auth.checkEmail"));
       return;
     }
     // refresh() makes Server Components re-render with the new session cookie.
-    router.replace("/workspace");
+    router.replace(mode === "login" && invite ? `/invite/${encodeURIComponent(invite)}` : "/workspace");
     router.refresh();
   }
+
+  const title = mode === "login" ? t("auth.login") : invite ? t("auth.inviteSignupTitle") : t("auth.signupTitle");
+  const description = mode === "login" ? t("auth.loginDescription") : invite ? null : t("auth.signupDescription");
 
   return (
     <Card className="w-full max-w-sm">
       <CardHeader>
-        <CardTitle>{text.title}</CardTitle>
-        <CardDescription>{text.description}</CardDescription>
+        <CardTitle>{title}</CardTitle>
+        {description && <CardDescription>{description}</CardDescription>}
       </CardHeader>
       <form onSubmit={handleSubmit}>
         <CardContent className="flex flex-col gap-4">
           {mode === "signup" && (
             <>
-              <Field id="full_name" label="Full name" autoComplete="name" />
-              <Field id="company_name" label="Company name" autoComplete="organization" />
+              <Field id="full_name" label={t("auth.fullName")} autoComplete="name" />
+              {!invite && <Field id="company_name" label={t("auth.company")} autoComplete="organization" />}
             </>
           )}
-          <Field id="email" label="Email" type="email" autoComplete="email" />
+          <Field id="email" label={t("auth.email")} type="email" autoComplete="email" />
           <Field
             id="password"
-            label="Password"
+            label={t("auth.password")}
             type="password"
             minLength={6}
             autoComplete={mode === "signup" ? "new-password" : "current-password"}
@@ -105,12 +100,12 @@ export function AuthForm({ mode }: { mode: Mode }) {
         </CardContent>
         <CardFooter className="mt-4 flex flex-col gap-3">
           <Button type="submit" className="w-full" disabled={pending}>
-            {pending ? "Please wait…" : text.submit}
+            {pending ? t("auth.wait") : mode === "login" ? t("auth.login") : t("auth.signup")}
           </Button>
           <p className="text-sm text-muted-foreground">
-            {text.switchText}{" "}
-            <Link href={text.switchLink.href} className="underline">
-              {text.switchLink.label}
+            {mode === "login" ? t("auth.noAccount") : t("auth.haveAccount")}{" "}
+            <Link href={withInvite(mode === "login" ? "/signup" : "/login")} className="underline">
+              {mode === "login" ? t("auth.signup") : t("auth.login")}
             </Link>
           </p>
         </CardFooter>

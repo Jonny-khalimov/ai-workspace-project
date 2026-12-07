@@ -32,6 +32,14 @@ class SignedUpUser:
         return claims
 
 
+def auth_signup(email: str, data: dict[str, str]) -> httpx.Response:
+    return httpx.post(
+        f"{settings.supabase_url}/auth/v1/signup",
+        headers={"apikey": settings.supabase_publishable_key},
+        json={"email": email, "password": "test-password-123", "data": data},
+    )
+
+
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"
@@ -49,18 +57,14 @@ def sign_up(admin_db: psycopg.Connection[DictRow]) -> Iterator[Callable[[str], S
     """Sign up real users through Supabase Auth; delete them (and their orgs) afterwards."""
     created: list[UUID] = []
 
-    def _sign_up(company_name: str) -> SignedUpUser:
+    def _sign_up(company_name: str, invite_token: str | None = None) -> SignedUpUser:
+        """invite_token: sign up through an invite link (joins the inviter's organization)."""
         email = f"test-{uuid4().hex[:12]}@example.com"
         full_name = f"Tester {company_name}"
-        response = httpx.post(
-            f"{settings.supabase_url}/auth/v1/signup",
-            headers={"apikey": settings.supabase_publishable_key},
-            json={
-                "email": email,
-                "password": "test-password-123",
-                "data": {"full_name": full_name, "company_name": company_name},
-            },
-        )
+        data = {"full_name": full_name, "company_name": company_name}
+        if invite_token:
+            data["invite_token"] = invite_token
+        response = auth_signup(email, data)
         response.raise_for_status()
         body = response.json()
         user = SignedUpUser(

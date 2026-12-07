@@ -11,10 +11,8 @@ import { MarkdownTable } from "@/components/documents/markdown-table";
 
 type Props = {
   text: string;
-  /** Called with the shown number when a chip is clicked. */
-  onCite: (n: number) => void;
-  /** Only numbers this returns true for become chips. */
-  isCitation: (n: number) => boolean;
+  /** The chip for citation number n, or null if n is not a known citation (shown as text). */
+  renderCitation: (n: number, key: string) => ReactNode | null;
 };
 
 type Block =
@@ -55,7 +53,7 @@ function parseBlocks(text: string): Block[] {
 
 const INLINE = /(\*\*[^*]+\*\*|`[^`]+`|\[\d+\])/g;
 
-function Inline({ text, onCite, isCitation }: { text: string } & Omit<Props, "text">) {
+function Inline({ text, renderCitation }: { text: string } & Omit<Props, "text">) {
   const parts = text.split(INLINE);
   return (
     <>
@@ -68,19 +66,9 @@ function Inline({ text, onCite, isCitation }: { text: string } & Omit<Props, "te
             </code>
           );
         const cite = part.match(/^\[(\d+)\]$/);
-        if (cite && isCitation(Number(cite[1]))) {
-          const n = Number(cite[1]);
-          return (
-            <button
-              key={i}
-              type="button"
-              onClick={() => onCite(n)}
-              className="mx-0.5 inline-flex h-4 min-w-4 -translate-y-0.5 items-center justify-center rounded bg-primary/10 px-1 align-middle text-[10px] font-semibold text-primary hover:bg-primary/20"
-              aria-label={`Source ${n}`}
-            >
-              {n}
-            </button>
-          );
+        if (cite) {
+          const chip = renderCitation(Number(cite[1]), String(i));
+          if (chip) return chip;
         }
         return <Fragment key={i}>{part}</Fragment>;
       })}
@@ -88,8 +76,8 @@ function Inline({ text, onCite, isCitation }: { text: string } & Omit<Props, "te
   );
 }
 
-export function AnswerMarkdown({ text, onCite, isCitation }: Props) {
-  const inline = (t: string): ReactNode => <Inline text={t} onCite={onCite} isCitation={isCitation} />;
+export function AnswerMarkdown({ text, renderCitation }: Props) {
+  const inline = (t: string): ReactNode => <Inline text={t} renderCitation={renderCitation} />;
   // Some models write 【1】 or ［1］ while streaming; the server normalizes the final text the same way.
   const normalized = text
     .replace(/[【［〔]/g, "[")

@@ -3,24 +3,17 @@
 import { SearchX, Search as SearchIcon, TriangleAlert } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
-import { DocumentTextSheet, type SheetDocument } from "@/components/documents/document-text-sheet";
 import { ResultCard, ScoreRow } from "@/components/search/result-card";
+import { EmptyDocuments, useReadyCount } from "@/components/shell/empty-documents";
+import { PageHeader } from "@/components/shell/page-header";
+import { RowsSkeleton } from "@/components/shell/skeletons";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ApiError } from "@/lib/documents";
-import { type SearchResponse, type SearchResult, searchDocuments } from "@/lib/search";
-import { createClient } from "@/lib/supabase/client";
-
-type Team = { id: string; name: string };
-const ALL_TEAMS = "__all__";
-
-async function getToken(): Promise<string> {
-  const { data } = await createClient().auth.getSession();
-  if (!data.session) throw new ApiError("Your session expired. Please log in again.", 401);
-  return data.session.access_token;
-}
+import { errorMessage } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
+import { type SearchResponse, searchDocuments } from "@/lib/search";
+import { useWorkspace } from "@/lib/workspace";
 
 type State =
   | { status: "idle" }
@@ -28,14 +21,15 @@ type State =
   | { status: "error"; message: string }
   | { status: "ok"; data: SearchResponse };
 
-export function SearchView({ teams }: { teams: Team[] }) {
+export function SearchView() {
+  const { t } = useI18n();
+  const { teamId } = useWorkspace();
+  const readyCount = useReadyCount();
   const [query, setQuery] = useState("");
-  const [teamId, setTeamId] = useState(ALL_TEAMS);
   const [rewrite, setRewrite] = useState(true);
   const [rerank, setRerank] = useState(true);
   const [debug, setDebug] = useState(false);
   const [state, setState] = useState<State>({ status: "idle" });
-  const [opened, setOpened] = useState<{ document: SheetDocument; chunkId: string } | null>(null);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -43,73 +37,54 @@ export function SearchView({ teams }: { teams: Team[] }) {
     if (!q || state.status === "loading") return;
     setState({ status: "loading" });
     try {
-      const data = await searchDocuments(await getToken(), {
+      const data = await searchDocuments({
         query: q,
-        team_id: teamId === ALL_TEAMS ? undefined : teamId,
+        team_id: teamId ?? undefined,
         rewrite: rewrite ? null : false, // on = automatic (skipped for specific queries)
         rerank,
         debug,
       });
       setState({ status: "ok", data });
     } catch (err) {
-      setState({ status: "error", message: err instanceof Error ? err.message : "Search failed." });
+      setState({ status: "error", message: errorMessage(err, t("common.unknownError")) });
     }
   }
 
-  const openResult = (r: SearchResult) =>
-    setOpened({ document: { id: r.document_id, title: r.document_title }, chunkId: r.chunk_id });
-
   return (
-    <div className="flex flex-col gap-6">
-      <form onSubmit={handleSubmit} className="flex flex-col gap-3" role="search">
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="예: 연차는 며칠이에요?  ·  제12조  ·  출장비 정산 방법"
-            aria-label="Search query"
-            maxLength={500}
-            className="h-10 flex-1"
-            autoFocus
-          />
-          <Select
-            items={{ [ALL_TEAMS]: "All my teams", ...Object.fromEntries(teams.map((t) => [t.id, t.name])) }}
-            value={teamId}
-            onValueChange={(value) => value && setTeamId(value)}
-          >
-            <SelectTrigger className="h-10 min-w-40" aria-label="Team">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL_TEAMS}>All my teams</SelectItem>
-              {teams.map((t) => (
-                <SelectItem key={t.id} value={t.id}>
-                  {t.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button type="submit" className="h-10" disabled={!query.trim() || state.status === "loading"}>
-            <SearchIcon />
-            {state.status === "loading" ? "Searching…" : "Search"}
-          </Button>
-        </div>
-        <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
-          <Toggle checked={rewrite} onChange={setRewrite} label="Rewrite query" hint="automatic: skipped for specific queries" />
-          <Toggle checked={rerank} onChange={setRerank} label="Rerank (LLM)" />
-          <Toggle checked={debug} onChange={setDebug} label="Debug" />
-        </div>
-      </form>
+    <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-6 p-4 sm:p-8">
+      <PageHeader title={t("search.title")} subtitle={t("search.subtitle")} />
+      {readyCount === 0 ? (
+        <EmptyDocuments />
+      ) : (
+        <>
+          <form onSubmit={handleSubmit} className="flex flex-col gap-3" role="search">
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t("search.placeholder")}
+                aria-label={t("search.queryLabel")}
+                maxLength={500}
+                className="h-10 flex-1"
+                autoFocus
+              />
+              <Button type="submit" className="h-10" disabled={!query.trim() || state.status === "loading"}>
+                <SearchIcon />
+                {state.status === "loading" ? t("search.searching") : t("search.submit")}
+              </Button>
+            </div>
+            <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+              <Toggle checked={rewrite} onChange={setRewrite} label={t("search.rewrite")} hint={t("search.rewriteHint")} />
+              <Toggle checked={rerank} onChange={setRerank} label={t("search.rerank")} />
+              <Toggle checked={debug} onChange={setDebug} label={t("search.debug")} />
+            </div>
+          </form>
 
-      {state.status === "error" && <p className="text-sm text-destructive">{state.message}</p>}
-      {state.status === "ok" && <Results data={state.data} onOpen={openResult} />}
-
-      <DocumentTextSheet
-        document={opened?.document ?? null}
-        focusChunkId={opened?.chunkId ?? null}
-        getToken={getToken}
-        onClose={() => setOpened(null)}
-      />
+          {state.status === "loading" && <RowsSkeleton rows={4} />}
+          {state.status === "error" && <p className="text-sm text-destructive">{state.message}</p>}
+          {state.status === "ok" && <Results data={state.data} />}
+        </>
+      )}
     </div>
   );
 }
@@ -123,7 +98,8 @@ function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange
   );
 }
 
-function Results({ data, onOpen }: { data: SearchResponse; onOpen: (r: SearchResult) => void }) {
+function Results({ data }: { data: SearchResponse }) {
+  const { t } = useI18n();
   const [showAnyway, setShowAnyway] = useState(false);
   const debug = data.debug !== null;
   const hidden = !data.has_relevant_results && !showAnyway;
@@ -140,17 +116,17 @@ function Results({ data, onOpen }: { data: SearchResponse; onOpen: (r: SearchRes
       {debug && <DebugPanel data={data} />}
 
       {data.results.length === 0 ? (
-        <NotFound text="No passage matched your search." />
+        <NotFound text={t("search.noMatch")} />
       ) : !data.has_relevant_results ? (
         <div className="flex flex-col gap-2">
-          <NotFound text="문서에서 찾을 수 없습니다. No passage scored above the relevance threshold, so the documents probably do not answer this." />
+          <NotFound text={t("search.notRelevant")} />
           <button type="button" className="w-fit text-xs text-muted-foreground underline" onClick={() => setShowAnyway((v) => !v)}>
-            {showAnyway ? "Hide" : "Show"} the closest passages anyway
+            {showAnyway ? t("search.hideAnyway") : t("search.showAnyway")}
           </button>
         </div>
       ) : (
         <p className="text-xs text-muted-foreground">
-          {data.results.length} results{data.reranked ? ", ordered by LLM relevance" : ", ordered by fused rank (not reranked)"} ·{" "}
+          {t("search.count", { n: data.results.length })} · {data.reranked ? t("search.orderedByLlm") : t("search.orderedByRank")} ·{" "}
           {data.timings_ms.total} ms
         </p>
       )}
@@ -158,7 +134,7 @@ function Results({ data, onOpen }: { data: SearchResponse; onOpen: (r: SearchRes
       {!hidden &&
         data.results.map((r, i) => (
           <div key={r.chunk_id} className={data.has_relevant_results ? undefined : "opacity-60"}>
-            <ResultCard result={r} rank={i + 1} debug={debug} onOpen={onOpen} />
+            <ResultCard result={r} rank={i + 1} debug={debug} />
           </div>
         ))}
     </section>

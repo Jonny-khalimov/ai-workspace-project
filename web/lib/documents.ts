@@ -3,7 +3,7 @@
  * Every call sends the user's Supabase access token; the backend runs the query as that user (RLS).
  */
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+import { API_URL, ApiError, api, getToken, query, toApiError } from "@/lib/api";
 
 export const ALLOWED_TYPES = ["pdf", "docx", "xlsx", "hwp", "hwpx"] as const;
 export type FileType = (typeof ALLOWED_TYPES)[number];
@@ -24,6 +24,8 @@ export type EmbeddingStatus = "pending" | "embedding" | "done" | "partial" | "fa
 export type DocumentItem = {
   id: string;
   team_id: string;
+  mime_type: string | null;
+  updated_at: string;
   title: string;
   file_type: FileType | null;
   file_size: number | null;
@@ -72,63 +74,70 @@ export type ChunkItem = {
   search_terms: string | null; // Kiwi terms in the keyword index (content_morphs)
 };
 
-export class ApiError extends Error {
-  constructor(
-    message: string,
-    public status: number,
-    public documentId?: string,
-  ) {
-    super(message);
-  }
-}
+export type DocumentPage = { items: DocumentItem[]; total: number; page: number; page_size: number };
+export type SortKey = "created_at" | "title" | "file_size";
+export type ListParams = {
+  teamId?: string | null; // null/undefined = all of my teams
+  q?: string;
+  fileType?: FileType | null;
+  status?: "ready" | "processing" | "failed" | null;
+  sort?: SortKey;
+  order?: "asc" | "desc";
+  page?: number;
+  pageSize?: number;
+};
 
-/** FastAPI errors look like {"detail": "..."} or {"detail": {"message": "...", "document_id": "..."}}. */
-function toApiError(status: number, body: unknown): ApiError {
-  const detail = (body as { detail?: unknown } | null)?.detail;
-  if (typeof detail === "string") return new ApiError(detail, status);
-  if (detail && typeof detail === "object" && "message" in detail) {
-    const d = detail as { message: string; document_id?: string };
-    return new ApiError(d.message, status, d.document_id);
-  }
-  return new ApiError(`Request failed (HTTP ${status})`, status);
-}
+export { ApiError };
 
-async function request<T>(token: string, path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, {
-    ...init,
-    headers: { ...init.headers, Authorization: `Bearer ${token}` },
-    cache: "no-store",
-  });
-  if (!res.ok) throw toApiError(res.status, await res.json().catch(() => null));
-  return (res.status === 204 ? undefined : await res.json()) as T;
-}
+export const listDocuments = (p: ListParams = {}) =>
+  api<DocumentPage>(
+    `/documents${query({
+      team_id: p.teamId,
+      q: p.q?.trim(),
+      file_type: p.fileType,
+      status: p.status,
+      sort: p.sort,
+      order: p.order,
+      page: p.page,
+      page_size: p.pageSize,
+    })}`,
+  );
 
-export const listDocuments = (token: string, teamId: string) =>
-  request<DocumentItem[]>(token, `/documents?team_id=${encodeURIComponent(teamId)}`);
+/** How many READY documents a team (or all my teams) has: drives the "upload first" empty state. */
+export const countReadyDocuments = async (teamId: string | null) =>
+  (await listDocuments({ teamId, status: "ready", pageSize: 1 })).total;
 
-export const getDocumentText = (token: string, id: string) =>
-  request<ParsedDocument>(token, `/documents/${id}/text`);
+export const getDocument = (id: string) => api<DocumentItem>(`/documents/${id}`);
 
-export const getDocumentChunks = (token: string, id: string) =>
-  request<ChunkItem[]>(token, `/documents/${id}/chunks`);
+export const getDocumentText = (id: string) => api<ParsedDocument>(`/documents/${id}/text`);
 
-export const reprocessDocument = (token: string, id: string) =>
-  request<DocumentItem>(token, `/documents/${id}/reprocess`, { method: "POST" });
+export const getDocumentChunks = (id: string) => api<ChunkItem[]>(`/documents/${id}/chunks`);
+
+export const reprocessDocument = (id: string) => api<DocumentItem>(`/documents/${id}/reprocess`, { method: "POST" });
 
 /** Resume / retry embedding: only chunks without a vector are embedded. */
-export const embedDocument = (token: string, id: string) =>
-  request<DocumentItem>(token, `/documents/${id}/embed`, { method: "POST" });
+export const embedDocument = (id: string) => api<DocumentItem>(`/documents/${id}/embed`, { method: "POST" });
 
-export const deleteDocument = (token: string, id: string) =>
-  request<void>(token, `/documents/${id}`, { method: "DELETE" });
+export const deleteDocument = (id: string) => api<void>(`/documents/${id}`, { method: "DELETE" });
+
+export const bulkDeleteDocuments = (ids: string[]) =>
+  api<{ deleted: string[]; failed: string[] }>("/documents/bulk-delete", { method: "POST", json: { document_ids: ids } });
+
+/** Short-lived signed URL for the original file (expires in minutes). */
+export const getFileUrl = (id: string, download = false) =>
+  api<{ url: string; expires_in: number }>(`/documents/${id}/file-url${query({ download: download || undefined })}`);
+
+/** Questions for an empty chat, made from heading titles (no LLM call). */
+export const getSuggestions = (teamId: string | null) =>
+  api<{ questions: string[] }>(`/documents/suggestions${query({ team_id: teamId })}`);
 
 /** Upload with progress. fetch() can't report upload progress, XMLHttpRequest can. */
-export function uploadDocument(
-  token: string,
+export async function uploadDocument(
   teamId: string,
   file: File,
   onProgress: (percent: number) => void,
 ): Promise<DocumentItem> {
+  const token = await getToken();
   return new Promise((resolve, reject) => {
     const form = new FormData();
     form.append("team_id", teamId);
@@ -151,13 +160,13 @@ export function uploadDocument(
 }
 
 /** Checks we can do before uploading (the server checks again, including the real file type). */
-export function precheck(file: File): string | null {
+export type PrecheckError = { key: "wrongType"; ext: string } | { key: "tooBig" } | { key: "empty" };
+
+export function precheck(file: File): PrecheckError | null {
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
-  if (!(ALLOWED_TYPES as readonly string[]).includes(ext)) {
-    return `Wrong type: .${ext || "?"} is not supported (allowed: ${ALLOWED_TYPES.join(", ").toUpperCase()}).`;
-  }
-  if (file.size > MAX_UPLOAD_MB * 1024 * 1024) return `Too big: the limit is ${MAX_UPLOAD_MB} MB.`;
-  if (file.size === 0) return "The file is empty.";
+  if (!(ALLOWED_TYPES as readonly string[]).includes(ext)) return { key: "wrongType", ext: ext || "?" };
+  if (file.size > MAX_UPLOAD_MB * 1024 * 1024) return { key: "tooBig" };
+  if (file.size === 0) return { key: "empty" };
   return null;
 }
 

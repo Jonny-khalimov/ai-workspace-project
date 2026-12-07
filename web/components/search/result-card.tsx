@@ -1,36 +1,47 @@
 "use client";
 
 import { ChevronRight, Sparkles } from "lucide-react";
+import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
+import { useI18n } from "@/lib/i18n";
 import { pageLabel, type SearchResult } from "@/lib/search";
 import { cn } from "@/lib/utils";
+import { useWorkspace } from "@/lib/workspace";
 
 type Props = {
   result: SearchResult;
   rank: number;
   debug: boolean;
-  onOpen: (result: SearchResult) => void;
 };
 
-export function ResultCard({ result, rank, debug, onOpen }: Props) {
+/** Opens the document page: PDF preview at the page, or the Chunks tab at this chunk. */
+function resultHref(r: SearchResult): string {
+  const params = new URLSearchParams({ chunk: r.chunk_id });
+  if (r.page_start != null) params.set("page", String(r.page_start));
+  return `/workspace/documents/${r.document_id}?${params}`;
+}
+
+export function ResultCard({ result, rank, debug }: Props) {
+  const { t } = useI18n();
+  const { withTeam } = useWorkspace();
   const pages = pageLabel(result.page_start, result.page_end);
   const { scores } = result;
 
   return (
     <article className="rounded-xl border bg-card transition-colors hover:border-primary/50">
-      <button
-        type="button"
-        onClick={() => onOpen(result)}
+      <Link
+        href={withTeam(resultHref(result))}
+        prefetch={false}
         className="flex w-full flex-col gap-2 p-4 text-left focus-visible:outline-2 focus-visible:outline-ring"
-        aria-label={`Open ${result.document_title}, ${result.heading_path.at(-1) ?? "chunk"} in the document panel`}
+        aria-label={t("search.open", { title: `${result.document_title}, ${result.heading_path.at(-1) ?? ""}` })}
       >
         <header className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-xs text-muted-foreground">#{rank}</span>
           <span className="font-semibold">{result.document_title}</span>
           {pages && <Badge variant="outline">{pages}</Badge>}
-          {result.chunk_type === "table" && <Badge>table</Badge>}
+          {result.chunk_type === "table" && <Badge>{t("search.table")}</Badge>}
           {scores.rerank != null && <RerankBar score={scores.rerank} />}
         </header>
 
@@ -57,7 +68,7 @@ export function ResultCard({ result, rank, debug, onOpen }: Props) {
         )}
 
         {debug && <ScoreRow result={result} />}
-      </button>
+      </Link>
     </article>
   );
 }

@@ -3,7 +3,7 @@
 import asyncio
 from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,7 +14,8 @@ from apps.documents.chat import events_until_disconnect, get_answer_service
 from core.auth import CurrentUser, get_current_user
 from core.db import get_pool
 from core.llm.errors import PermanentError
-from core.rag.service import AnswerService, ChatEvent
+from core.rag.service import AnswerConfig, AnswerService, ChatEvent, clean_title
+from tests.llm.fakes import FakeProvider
 from tests.rag.fakes import (
     DOC,
     FakeSearcher,
@@ -230,3 +231,55 @@ def test_chat_endpoint_streams_sse_in_order(monkeypatch: pytest.MonkeyPatch) -> 
         assert missing.status_code == 404
     finally:
         app.dependency_overrides.clear()
+
+
+async def test_document_scope_goes_to_the_searcher() -> None:
+    searcher = FakeSearcher(FOUND)
+    service, _, _ = make_service(FOUND, searcher=searcher)
+    await collect(service, document_ids=[DOC, DOC])
+    await collect(service)
+    assert searcher.document_scopes == [[DOC], None]
+
+
+async def test_regenerate_skips_the_cache_replaces_the_entry_and_the_last_turn() -> None:
+    backend = MemoryCacheBackend()
+    backend.docs[DOC] = datetime(2026, 12, 8, tzinfo=UTC)
+    store = MemoryChatStore()
+    service, _, provider = make_service(FOUND, cache_backend=backend, store=store)
+    first = await collect(service)
+    conversation_id = UUID(first[0].data["conversation_id"])
+    old_entry = next(iter(backend.rows))
+
+    again = await collect(service, conversation_id=conversation_id, regenerate=True)
+    assert again[-1].data["cache_hit"] is False  # answered fresh, although a cached answer exists
+    assert provider.calls == ["answer-model", "answer-model"]  # type: ignore[attr-defined]
+    assert old_entry not in backend.rows and len(backend.rows) == 1  # the old cached answer is replaced
+    roles = [role for role, _ in store.conversations[conversation_id]]
+    assert roles == ["user", "assistant"]  # the old question + answer were replaced, not duplicated
+
+
+async def test_auto_title_after_the_first_answer() -> None:
+    provider = FakeProvider("fake", {"answer-model": ["연차휴가는 15일입니다 [1].", '제목: "연차휴가 일수 안내".']})
+    service, store, _ = make_service(FOUND, answer=provider)
+    service.config = AnswerConfig(auto_title=True)
+    events = await collect(service)
+    assert events[-1].event == "title" and events[-1].data["title"] == "연차휴가 일수 안내"
+    assert store.titles == {UUID(events[0].data["conversation_id"]): "연차휴가 일수 안내"}
+    # A follow-up in the same conversation keeps its title: no second title call.
+    follow = await collect(service, conversation_id=UUID(events[0].data["conversation_id"]))
+    assert all(e.event != "title" for e in follow)
+
+
+async def test_auto_title_failure_keeps_the_question_as_title() -> None:
+    provider = FakeProvider("fake", {"answer-model": ["연차휴가는 15일입니다 [1].", PermanentError("boom", provider="fake", model="answer-model", status_code=400)]})
+    service, store, _ = make_service(FOUND, answer=provider)
+    service.config = AnswerConfig(auto_title=True)
+    events = await collect(service)
+    assert events[-1].event == "done" and store.titles == {}
+
+
+def test_clean_title() -> None:
+    assert clean_title('제목: "연차휴가 안내".') == "연차휴가 안내"
+    assert clean_title("**출장비 정산 방법**\n설명") == "출장비 정산 방법"
+    assert clean_title("가" * 30) == "가" * 19 + "…"
+    assert clean_title("   ") == ""

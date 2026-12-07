@@ -82,6 +82,12 @@ class ChatStore(Protocol):
 
     async def add_assistant_message(self, claims: Claims, conversation_id: UUID, record: AssistantRecord) -> None: ...
 
+    async def delete_last_turn(self, claims: Claims, conversation_id: UUID) -> None:
+        """Remove the last question and its answer (before asking it again: "regenerate")."""
+        ...
+
+    async def rename_conversation(self, claims: Claims, conversation_id: UUID, title: str) -> bool: ...
+
 
 class PgChatStore:
     def __init__(self, pool: DbPool) -> None:
@@ -156,7 +162,26 @@ class PgChatStore:
 
     # --- reads / writes used by the API (not by the answer service) -------------------
 
-    async def list_conversations(self, claims: Claims, limit: int = 50) -> list[ConversationOut]:
+    async def delete_last_turn(self, claims: Claims, conversation_id: UUID) -> None:
+        async with user_connection(self.pool, claims) as conn:
+            await conn.execute(
+                """
+                delete from public.messages
+                where conversation_id = %(c)s and created_at >= (
+                    select max(created_at) from public.messages where conversation_id = %(c)s and role = 'user'
+                )
+                """,
+                {"c": conversation_id},
+            )
+
+    async def rename_conversation(self, claims: Claims, conversation_id: UUID, title: str) -> bool:
+        async with user_connection(self.pool, claims) as conn:
+            cur = await conn.execute(
+                "update public.conversations set title = %s where id = %s returning id", (title, conversation_id)
+            )
+            return await cur.fetchone() is not None
+
+    async def list_conversations(self, claims: Claims, limit: int = 200) -> list[ConversationOut]:
         async with user_connection(self.pool, claims) as conn:
             cur = await conn.execute(
                 "select id, title, created_at, updated_at from public.conversations "

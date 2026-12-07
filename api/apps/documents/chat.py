@@ -3,6 +3,7 @@
 POST   /chat                         -> text/event-stream (meta, status, sources, token, citations, done | error)
 GET    /conversations                -> the user's conversations, newest first
 GET    /conversations/{id}/messages  -> one conversation's messages
+PATCH  /conversations/{id}           -> rename
 DELETE /conversations/{id}
 PATCH  /messages/{id}/feedback       -> 👍/👎 saved on the message AND sent to Langfuse as a score
 
@@ -47,6 +48,14 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     conversation_id: UUID | None = None
     team_id: UUID | None = None  # omitted = all of the user's teams
+    # "Ask about this document": search only these documents (their teams become the scope).
+    document_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=20)
+    # Ask the conversation's last question again: replaces the last answer, skips the cache.
+    regenerate: bool = False
+
+
+class RenameRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=100)
 
 
 class FeedbackRequest(BaseModel):
@@ -134,6 +143,19 @@ async def my_team_ids(pool: DbPool, user: CurrentUser) -> list[UUID]:
         return [row["team_id"] for row in await cur.fetchall()]
 
 
+async def document_teams(pool: DbPool, user: CurrentUser, document_ids: list[UUID]) -> list[UUID]:
+    """Teams of the given READY documents. 404 if any of them is missing or not visible (RLS)."""
+    wanted = set(document_ids)
+    async with user_connection(pool, user.claims) as conn:
+        cur = await conn.execute(
+            "select id, team_id from public.documents where id = any(%s) and status = 'ready'", (list(wanted),)
+        )
+        rows = await cur.fetchall()
+    if {r["id"] for r in rows} != wanted:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found or not ready.")
+    return sorted({r["team_id"] for r in rows}, key=str)
+
+
 @router.post("/chat", dependencies=[Depends(rate_limit)])
 async def chat(
     body: ChatRequest,
@@ -147,8 +169,16 @@ async def chat(
     if body.team_id is not None and body.team_id not in my_teams:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "You are not a member of this team.")
     team_ids = [body.team_id] if body.team_id else my_teams
+    if body.document_ids:
+        # The documents decide the teams: a scoped question works whatever team is selected.
+        team_ids = await document_teams(pool, user, body.document_ids)
+    if body.regenerate and body.conversation_id is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "regenerate needs a conversation_id.")
     try:
-        turn = await service.start_turn(body.message.strip(), user.claims, team_ids, body.conversation_id)
+        turn = await service.start_turn(
+            body.message.strip(), user.claims, team_ids, body.conversation_id,
+            document_ids=body.document_ids, regenerate=body.regenerate,
+        )
     except ConversationNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found.") from exc
     return StreamingResponse(
@@ -172,6 +202,18 @@ async def list_messages(
         return await store.list_messages(user.claims, conversation_id)
     except ConversationNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found.") from exc
+
+
+@router.patch("/conversations/{conversation_id}")
+async def rename_conversation(
+    conversation_id: UUID, body: RenameRequest, user: User, store: Annotated[PgChatStore, Depends(get_store)]
+) -> dict[str, str]:
+    title = " ".join(body.title.split())
+    if not title:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The title is empty.")
+    if not await store.rename_conversation(user.claims, conversation_id, title):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found.")
+    return {"id": str(conversation_id), "title": title}
 
 
 @router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)

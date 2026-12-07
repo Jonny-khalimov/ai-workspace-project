@@ -3,9 +3,7 @@
  * Sends the user's Supabase access token; the backend searches as that user (RLS).
  */
 
-import { ApiError } from "@/lib/documents";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+import { api } from "@/lib/api";
 
 export type HistoryMessage = { role: "user" | "assistant"; content: string };
 
@@ -82,19 +80,7 @@ export type SearchResponse = {
   debug: SearchDebug | null;
 };
 
-export async function searchDocuments(token: string, body: SearchRequest): Promise<SearchResponse> {
-  const res = await fetch(`${API_URL}/search`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    cache: "no-store",
-  });
-  if (!res.ok) {
-    const detail = ((await res.json().catch(() => null)) as { detail?: unknown } | null)?.detail;
-    throw new ApiError(typeof detail === "string" ? detail : `Search failed (HTTP ${res.status})`, res.status);
-  }
-  return (await res.json()) as SearchResponse;
-}
+export const searchDocuments = (body: SearchRequest) => api<SearchResponse>("/search", { method: "POST", json: body });
 
 /** "p.3" or "p.3–4", or null when the format has no pages (DOCX, HWP). */
 export function pageLabel(start: number | null, end: number | null): string | null {

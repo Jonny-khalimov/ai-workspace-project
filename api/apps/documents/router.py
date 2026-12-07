@@ -2,7 +2,7 @@
 Storage call sends the user's token (Storage RLS)."""
 
 import logging
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
@@ -12,7 +12,18 @@ from app.config import Settings, get_settings
 from apps.documents.embedding import embed_document
 from apps.documents.files import display_title, normalize_filename, safe_storage_name, sha256_hex, storage_folder
 from apps.documents.processing import chunk_settings, process_document
-from apps.documents.schemas import DOCUMENT_COLUMNS, DOCUMENT_FROM, ChunkOut, DocumentOut
+from apps.documents.schemas import (
+    DOCUMENT_COLUMNS,
+    DOCUMENT_FROM,
+    BulkDeleteRequest,
+    BulkDeleteResult,
+    ChunkOut,
+    DocumentOut,
+    DocumentPage,
+    FileUrlOut,
+    SuggestionsOut,
+)
+from apps.documents.suggestions import suggest_questions
 from core.auth import CurrentUser, get_current_user
 from core.db import DbConnection, DbPool, get_pool, user_connection
 from core.ingestion.detect import check_file
@@ -155,19 +166,116 @@ async def _find_by_checksum(pool: DbPool, user: CurrentUser, team_id: UUID, chec
         return await cur.fetchone()
 
 
+# Sort keys the client may ask for -> SQL. A whitelist: user input never becomes SQL text.
+SORT_COLUMNS = {"created_at": "d.created_at", "title": "d.title", "file_size": "d.file_size"}
+# "processing" in the UI = still uploading OR processing.
+STATUS_FILTER = {"ready": ["ready"], "processing": ["uploading", "processing"], "failed": ["failed"]}
+
+
 @router.get("")
-async def list_documents(user: User, pool: Pool, team_id: Annotated[UUID | None, Query()] = None) -> list[DocumentOut]:
+async def list_documents(
+    user: User,
+    pool: Pool,
+    settings: Annotated[Settings, Depends(get_settings)],
+    team_id: Annotated[UUID | None, Query()] = None,  # omitted = all of the user's teams
+    q: Annotated[str | None, Query(max_length=200)] = None,  # part of the title
+    file_type: Annotated[Literal["pdf", "docx", "xlsx", "hwp", "hwpx"] | None, Query()] = None,
+    doc_status: Annotated[Literal["ready", "processing", "failed"] | None, Query(alias="status")] = None,
+    sort: Annotated[Literal["created_at", "title", "file_size"], Query()] = "created_at",
+    order: Annotated[Literal["asc", "desc"], Query()] = "desc",
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1)] = 20,
+) -> DocumentPage:
+    """One page of documents (server-side filter, sort and pagination). RLS limits the rows to
+    the user's teams, so "all teams" needs no extra filter."""
+    page_size = min(page_size, settings.documents_page_size_max)
+    pattern = f"%{escape_like(q.strip())}%" if q and q.strip() else None
+    direction = "asc" if order == "asc" else "desc"
     async with user_connection(pool, user.claims) as conn:
         cur = await conn.execute(
             f"""
-            select {DOCUMENT_COLUMNS} from {DOCUMENT_FROM}
+            select {DOCUMENT_COLUMNS}, count(*) over () as total_count from {DOCUMENT_FROM}
             where (%(team_id)s::uuid is null or d.team_id = %(team_id)s)
-            order by d.created_at desc
+              and (%(pattern)s::text is null or d.title ilike %(pattern)s)
+              and (%(file_type)s::text is null or d.file_type = %(file_type)s)
+              and (%(statuses)s::text[] is null or d.status = any(%(statuses)s))
+            order by {SORT_COLUMNS[sort]} {direction} nulls last, d.id
+            limit %(limit)s offset %(offset)s
+            """,
+            {
+                "team_id": team_id,
+                "pattern": pattern,
+                "file_type": file_type,
+                "statuses": STATUS_FILTER[doc_status] if doc_status else None,
+                "limit": page_size,
+                "offset": (page - 1) * page_size,
+            },
+        )
+        rows = await cur.fetchall()
+        total = rows[0]["total_count"] if rows else await _count_documents(conn, team_id, pattern, file_type, doc_status)
+    return DocumentPage(
+        items=[DocumentOut.from_row(r) for r in rows], total=total, page=page, page_size=page_size
+    )
+
+
+def escape_like(text: str) -> str:
+    """`50%` must match the text "50%", not "50 and anything"."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+async def _count_documents(
+    conn: DbConnection, team_id: UUID | None, pattern: str | None, file_type: str | None, doc_status: str | None
+) -> int:
+    """Total when the requested page is past the end (no rows to read the window count from)."""
+    cur = await conn.execute(
+        """
+        select count(*) as n from public.documents d
+        where (%(team_id)s::uuid is null or d.team_id = %(team_id)s)
+          and (%(pattern)s::text is null or d.title ilike %(pattern)s)
+          and (%(file_type)s::text is null or d.file_type = %(file_type)s)
+          and (%(statuses)s::text[] is null or d.status = any(%(statuses)s))
+        """,
+        {"team_id": team_id, "pattern": pattern, "file_type": file_type,
+         "statuses": STATUS_FILTER[doc_status] if doc_status else None},
+    )
+    row = await cur.fetchone()
+    return int(row["n"]) if row else 0
+
+
+@router.get("/suggestions")
+async def question_suggestions(
+    user: User, pool: Pool, team_id: Annotated[UUID | None, Query()] = None, limit: Annotated[int, Query(ge=1, le=8)] = 4
+) -> SuggestionsOut:
+    """Questions for an empty chat, from the heading titles of the team's ready documents."""
+    async with user_connection(pool, user.claims) as conn:
+        cur = await conn.execute(
+            """
+            select c.heading_path[cardinality(c.heading_path)] as heading, d.title
+            from public.chunks c join public.documents d on d.id = c.document_id
+            where d.status = 'ready' and cardinality(c.heading_path) > 0
+              and (%(team_id)s::uuid is null or d.team_id = %(team_id)s)
+            order by d.created_at desc, c.chunk_index
+            limit 2000
             """,
             {"team_id": team_id},
         )
         rows = await cur.fetchall()
-    return [DocumentOut.from_row(r) for r in rows]
+    titles = sorted({r["title"] for r in rows})
+    return SuggestionsOut(questions=suggest_questions([r["heading"] for r in rows], titles, limit))
+
+
+@router.post("/bulk-delete")
+async def bulk_delete_documents(body: BulkDeleteRequest, user: User, pool: Pool, storage: Storage) -> BulkDeleteResult:
+    """Delete several documents, one by one (each with its files). Reports what failed."""
+    deleted: list[UUID] = []
+    failed: list[UUID] = []
+    for document_id in dict.fromkeys(body.document_ids):  # unique, order kept
+        try:
+            await _delete_one(pool, user, storage, document_id)
+            deleted.append(document_id)
+        except HTTPException:
+            failed.append(document_id)
+    return BulkDeleteResult(deleted=deleted, failed=failed)
 
 
 @router.get("/{document_id}")
@@ -209,8 +317,49 @@ async def get_document_chunks(document_id: UUID, user: User, pool: Pool) -> list
     return [ChunkOut.from_row(r) for r in rows]
 
 
+@router.get("/{document_id}/file-url")
+async def document_file_url(
+    document_id: UUID,
+    user: User,
+    pool: Pool,
+    storage: Storage,
+    settings: Annotated[Settings, Depends(get_settings)],
+    download: bool = False,
+) -> FileUrlOut:
+    """A signed URL for the ORIGINAL file (PDF preview / download), valid for a few minutes.
+
+    Two checks, both as the user: the database row must be visible (RLS on documents), and
+    Storage signs only objects the user's token may read (RLS on storage.objects)."""
+    async with user_connection(pool, user.claims) as conn:
+        document = await _get_document(conn, document_id)
+        cur = await conn.execute("select file_path from public.documents where id = %s", (document_id,))
+        row = await cur.fetchone()
+    file_path = row["file_path"] if row else None
+    if not file_path or document.status == "uploading":
+        raise HTTPException(status.HTTP_409_CONFLICT, "The original file is not available yet.")
+    name = f"{document.title}.{document.file_type}" if document.file_type else document.title
+    try:
+        url = await storage.create_signed_url(
+            file_path,
+            expires_in_s=settings.signed_url_ttl_s,
+            access_token=user.access_token,
+            download_name=name if download else None,
+        )
+    except StorageNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "File not found.") from exc
+    except StorageError as exc:
+        logger.error("signed_url_failed id=%s status=%s", document_id, exc.status_code)
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Could not create a link to the file.") from exc
+    return FileUrlOut(url=url, expires_in=settings.signed_url_ttl_s)
+
+
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_document(document_id: UUID, user: User, pool: Pool, storage: Storage) -> Response:
+    await _delete_one(pool, user, storage, document_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+async def _delete_one(pool: DbPool, user: CurrentUser, storage: StorageClient, document_id: UUID) -> None:
     async with user_connection(pool, user.claims) as conn:
         await _get_document(conn, document_id)  # 404 if not visible
         cur = await conn.execute("select file_path, parsed_path from public.documents where id = %s", (document_id,))
@@ -224,7 +373,6 @@ async def delete_document(document_id: UUID, user: User, pool: Pool, storage: St
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Could not delete the stored file. Please try again.") from exc
     async with user_connection(pool, user.claims) as conn:
         await conn.execute("delete from public.documents where id = %s", (document_id,))
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/{document_id}/reprocess", status_code=status.HTTP_202_ACCEPTED)

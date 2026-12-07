@@ -1,37 +1,33 @@
 "use client";
 
-import { MessageSquarePlus, Send, Square, Trash2 } from "lucide-react";
+import { ArrowDown, FileText, MessagesSquare, Send, Sparkles, Square, X } from "lucide-react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 
 import { ChatMessage, type UiMessage } from "@/components/chat/chat-message";
-import { DocumentTextSheet, type SheetDocument } from "@/components/documents/document-text-sheet";
+import { ConversationList } from "@/components/chat/conversation-list";
+import { EmptyDocuments, useReadyCount } from "@/components/shell/empty-documents";
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
+import { errorMessage } from "@/lib/api";
 import {
   type ChatEvent,
-  type Citation,
   type Conversation,
   type StoredMessage,
   deleteConversation,
   listConversations,
   listMessages,
+  renameConversation,
   sendFeedback,
   streamChat,
 } from "@/lib/chat";
-import { ApiError } from "@/lib/documents";
-import { createClient } from "@/lib/supabase/client";
-import { cn } from "@/lib/utils";
+import { getDocument, getSuggestions } from "@/lib/documents";
+import { useI18n } from "@/lib/i18n";
+import { useWorkspace } from "@/lib/workspace";
 
-type Team = { id: string; name: string };
-const ALL_TEAMS = "__all__";
-
-async function getToken(): Promise<string> {
-  const { data } = await createClient().auth.getSession();
-  if (!data.session) throw new ApiError("Your session expired. Please log in again.", 401);
-  return data.session.access_token;
-}
-
-function fromStored(m: StoredMessage, question: string | null): UiMessage {
+function fromStored(m: StoredMessage, question: string | null, errorText: string): UiMessage {
   return {
     key: m.id,
     id: m.id,
@@ -46,7 +42,7 @@ function fromStored(m: StoredMessage, question: string | null): UiMessage {
     cacheHit: m.cache_hit,
     uncited: m.uncited,
     feedback: m.feedback,
-    error: m.status === "error" ? "답변을 만드는 중 오류가 발생했습니다." : null,
+    error: m.status === "error" ? errorText : null,
     question,
   };
 }
@@ -71,46 +67,109 @@ function newMessage(role: UiMessage["role"], content: string, question: string |
   };
 }
 
-export function ChatView({ teams }: { teams: Team[] }) {
-  const [conversations, setConversations] = useState<Conversation[]>([]);
+const NEAR_BOTTOM_PX = 80;
+
+export function ChatView() {
+  const { t } = useI18n();
+  const { teamId } = useWorkspace();
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const scopeId = searchParams.get("doc"); // "ask about this document"
+
+  const [conversations, setConversations] = useState<Conversation[] | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<UiMessage[]>([]);
+  const [loadingMessages, setLoadingMessages] = useState(false);
   const [input, setInput] = useState("");
-  const [teamId, setTeamId] = useState(ALL_TEAMS);
   const [streaming, setStreaming] = useState(false);
-  const [listError, setListError] = useState<string | null>(null);
-  const [opened, setOpened] = useState<{ document: SheetDocument; chunkId: string } | null>(null);
+  const [listOpen, setListOpen] = useState(false);
+  const [atBottom, setAtBottom] = useState(true);
+  const [scope, setScope] = useState<{ id: string; title: string } | null>(null);
+  const [suggestions, setSuggestions] = useState<{ teamId: string | null; questions: string[] } | null>(null);
+  const readyCount = useReadyCount();
   const abortRef = useRef<AbortController | null>(null);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const refreshConversations = useCallback(async () => {
-    try {
-      setConversations(await listConversations(await getToken()));
-      setListError(null);
-    } catch (err) {
-      setListError(err instanceof Error ? err.message : "Could not load conversations.");
-    }
+  // --- loading ---------------------------------------------------------------------------
+
+  useEffect(() => {
+    listConversations()
+      .then(setConversations)
+      .catch((err: unknown) => {
+        setConversations([]);
+        toast.error(errorMessage(err, t("common.unknownError")));
+      });
+    // Load once; errors are shown in the user's language at that moment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    // Initial load of the sidebar: an external fetch, then one state update.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void refreshConversations();
-  }, [refreshConversations]);
+    if (!scopeId) return;
+    let stale = false;
+    getDocument(scopeId)
+      .then((d) => !stale && setScope({ id: d.id, title: d.title }))
+      .catch(() => !stale && setScope(null));
+    return () => {
+      stale = true;
+    };
+  }, [scopeId]);
+  const activeScope = scopeId && scope?.id === scopeId ? scope : null;
+
+  // Suggested questions for an empty chat: heading titles of the team's documents (no LLM).
+  useEffect(() => {
+    let stale = false;
+    getSuggestions(teamId)
+      .then((r) => !stale && setSuggestions({ teamId, questions: r.questions }))
+      .catch(() => !stale && setSuggestions({ teamId, questions: [] }));
+    return () => {
+      stale = true;
+    };
+  }, [teamId]);
+  const suggested = suggestions?.teamId === teamId ? suggestions.questions : null;
+
+  // --- auto-scroll -----------------------------------------------------------------------
+
+  const scrollToBottom = useCallback((smooth = false) => {
+    const el = scrollRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+  }, []);
+
+  // Follow the stream only while the user is at the bottom; scrolling up stops following.
+  useEffect(() => {
+    if (atBottom) scrollToBottom();
+  }, [messages, atBottom, scrollToBottom]);
+
+  function onScroll() {
+    const el = scrollRef.current;
+    if (!el) return;
+    setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX);
+  }
+
+  // --- Esc stops streaming (from anywhere on the page) ------------------------------------
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [messages]);
+    if (!streaming) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") abortRef.current?.abort();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [streaming]);
+
+  // --- asking ----------------------------------------------------------------------------
 
   const update = (key: string, change: (m: UiMessage) => Partial<UiMessage>) =>
     setMessages((all) => all.map((m) => (m.key === key ? { ...m, ...change(m) } : m)));
 
-  async function ask(question: string, history: UiMessage[] = messages) {
+  async function ask(question: string, history: UiMessage[] = messages, regenerate = false) {
     if (!question.trim() || streaming) return;
     const user = newMessage("user", question);
     const answer = newMessage("assistant", "", question);
     setMessages([...history, user, answer]);
     setStreaming(true);
+    setAtBottom(true);
     const controller = new AbortController();
     abortRef.current = controller;
 
@@ -124,8 +183,17 @@ export function ChatView({ teams }: { teams: Team[] }) {
             const now = new Date().toISOString();
             setConversations((all) => [
               { id: e.data.conversation_id, title: e.data.conversation_title, created_at: now, updated_at: now },
-              ...all,
+              ...(all ?? []),
             ]);
+          } else {
+            // Move it to the top of "today".
+            setConversations((all) => {
+              const list = all ?? [];
+              const current = list.find((c) => c.id === e.data.conversation_id);
+              if (!current) return list;
+              const moved = { ...current, updated_at: new Date().toISOString() };
+              return [moved, ...list.filter((c) => c.id !== current.id)];
+            });
           }
           break;
         case "status":
@@ -149,6 +217,11 @@ export function ChatView({ teams }: { teams: Team[] }) {
             stage: null,
           }));
           break;
+        case "title": // CHAT_AUTO_TITLE: a short LLM-made title replaces the trimmed question
+          setConversations((all) =>
+            (all ?? []).map((c) => (c.id === e.data.conversation_id ? { ...c, title: e.data.title } : c)),
+          );
+          break;
         case "error":
           update(answer.key, () => ({ status: "error", error: e.data.message, stage: null }));
           break;
@@ -157,11 +230,12 @@ export function ChatView({ teams }: { teams: Team[] }) {
 
     try {
       await streamChat(
-        await getToken(),
         {
           message: question,
           conversation_id: conversationId ?? undefined,
-          team_id: teamId === ALL_TEAMS ? undefined : teamId,
+          team_id: teamId ?? undefined,
+          document_ids: activeScope ? [activeScope.id] : undefined,
+          regenerate: regenerate || undefined,
         },
         onEvent,
         controller.signal,
@@ -170,12 +244,11 @@ export function ChatView({ teams }: { teams: Team[] }) {
       if (controller.signal.aborted) {
         update(answer.key, () => ({ status: "stopped", stage: null }));
       } else {
-        const message = err instanceof Error ? err.message : "Chat failed.";
-        update(answer.key, () => ({ status: "error", error: message, stage: null }));
+        update(answer.key, () => ({ status: "error", error: errorMessage(err, t("chat.errorGeneric")), stage: null }));
       }
     } finally {
       // A stream that ended without done/error (e.g. the server restarted) must not spin forever.
-      update(answer.key, (m) => (m.status === "streaming" ? { status: "error", error: "연결이 끊어졌습니다.", stage: null } : {}));
+      update(answer.key, (m) => (m.status === "streaming" ? { status: "error", error: t("chat.disconnected"), stage: null } : {}));
       abortRef.current = null;
       setStreaming(false);
     }
@@ -196,168 +269,265 @@ export function ChatView({ teams }: { teams: Team[] }) {
     }
   }
 
-  function retry(failed: UiMessage) {
-    const index = messages.findIndex((m) => m.key === failed.key);
-    // Drop the failed answer and its question, then ask again.
-    void ask(failed.question ?? "", messages.slice(0, Math.max(0, index - 1)));
+  /** Drop the failed/old answer and its question, then ask again. */
+  function askAgain(m: UiMessage, regenerate: boolean) {
+    const index = messages.findIndex((x) => x.key === m.key);
+    void ask(m.question ?? "", messages.slice(0, Math.max(0, index - 1)), regenerate);
   }
+
+  // --- conversations ---------------------------------------------------------------------
 
   async function openConversation(id: string) {
     if (streaming) return;
+    setListOpen(false);
     setConversationId(id);
     setMessages([]);
+    setLoadingMessages(true);
     try {
-      const stored = await listMessages(await getToken(), id);
+      const stored = await listMessages(id);
       let lastQuestion: string | null = null;
       setMessages(
         stored.map((m) => {
           if (m.role === "user") lastQuestion = m.content;
-          return fromStored(m, m.role === "assistant" ? lastQuestion : null);
+          return fromStored(m, m.role === "assistant" ? lastQuestion : null, t("chat.errorGeneric"));
         }),
       );
+      setAtBottom(true);
     } catch (err) {
-      setListError(err instanceof Error ? err.message : "Could not load the conversation.");
+      toast.error(errorMessage(err, t("common.unknownError")));
+    } finally {
+      setLoadingMessages(false);
     }
   }
 
   function newChat() {
     if (streaming) return;
+    setListOpen(false);
     setConversationId(null);
     setMessages([]);
+    inputRef.current?.focus();
   }
 
-  async function removeConversation(id: string) {
-    if (!window.confirm("이 대화를 삭제할까요? (Delete this conversation?)")) return;
+  async function rename(id: string, title: string) {
     try {
-      await deleteConversation(await getToken(), id);
-      setConversations((all) => all.filter((c) => c.id !== id));
-      if (id === conversationId) newChat();
+      const saved = await renameConversation(id, title);
+      setConversations((all) => (all ?? []).map((c) => (c.id === id ? { ...c, title: saved.title } : c)));
+      toast.success(t("chat.renamed"));
     } catch (err) {
-      setListError(err instanceof Error ? err.message : "Could not delete.");
+      toast.error(errorMessage(err, t("common.unknownError")));
     }
   }
 
-  async function feedback(m: UiMessage, value: 1 | -1) {
+  async function remove(id: string) {
+    try {
+      await deleteConversation(id);
+      setConversations((all) => (all ?? []).filter((c) => c.id !== id));
+      if (id === conversationId) newChat();
+      toast.success(t("chat.deleted"));
+    } catch (err) {
+      toast.error(errorMessage(err, t("common.unknownError")));
+      throw err;
+    }
+  }
+
+  async function feedback(m: UiMessage, value: 1 | -1, comment?: string) {
     if (!m.id) return;
     update(m.key, () => ({ feedback: value }));
     try {
-      await sendFeedback(await getToken(), m.id, value);
-    } catch {
+      await sendFeedback(m.id, value, comment);
+      toast.success(t("chat.feedbackThanks"));
+    } catch (err) {
       update(m.key, () => ({ feedback: m.feedback }));
+      toast.error(errorMessage(err, t("common.unknownError")));
     }
   }
 
-  const openCitation = (c: Citation) =>
-    setOpened({ document: { id: c.document_id, title: c.document_title }, chunkId: c.chunk_id });
+  function clearScope() {
+    const next = new URLSearchParams(searchParams.toString());
+    next.delete("doc");
+    const qs = next.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname);
+  }
+
+  // --- render ----------------------------------------------------------------------------
+
+  const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+  const noDocuments = readyCount === 0 && !scopeId;
+  const list = (
+    <ConversationList
+      conversations={conversations}
+      activeId={conversationId}
+      disabled={streaming}
+      onNew={newChat}
+      onOpen={(id) => void openConversation(id)}
+      onRename={rename}
+      onDelete={remove}
+    />
+  );
 
   return (
-    <div className="grid min-h-0 flex-1 gap-4 md:grid-cols-[15rem_1fr]">
-      <aside className="flex min-h-0 flex-col gap-2 md:border-r md:pr-4">
-        <Button variant="outline" onClick={newChat} disabled={streaming}>
-          <MessageSquarePlus />
-          New chat
-        </Button>
-        {listError && <p className="text-xs text-destructive">{listError}</p>}
-        <nav className="flex max-h-40 flex-col gap-0.5 overflow-y-auto md:max-h-none" aria-label="Conversations">
-          {conversations.length === 0 && <p className="px-2 text-xs text-muted-foreground">No conversations yet.</p>}
-          {conversations.map((c) => (
-            <div
-              key={c.id}
-              className={cn(
-                "group flex items-center gap-1 rounded-md pr-1 text-sm hover:bg-muted",
-                c.id === conversationId && "bg-muted font-medium",
-              )}
-            >
-              <button
-                type="button"
-                className="min-w-0 flex-1 truncate px-2 py-1.5 text-left"
-                onClick={() => void openConversation(c.id)}
-                disabled={streaming}
-                title={c.title ?? ""}
-              >
-                {c.title ?? "Untitled"}
-              </button>
+    <div className="flex min-h-0 flex-1">
+      <aside className="hidden w-64 shrink-0 flex-col border-r p-3 lg:flex">{list}</aside>
+      <Sheet open={listOpen} onOpenChange={setListOpen}>
+        <SheetContent side="left" className="w-72 gap-3 p-3 pt-12">
+          <SheetTitle className="sr-only">{t("chat.conversations")}</SheetTitle>
+          {list}
+        </SheetContent>
+      </Sheet>
+
+      <section className="flex min-w-0 flex-1 flex-col">
+        <div className="flex items-center gap-2 border-b px-3 py-2 sm:px-4">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="lg:hidden"
+            onClick={() => setListOpen(true)}
+            aria-label={t("chat.openConversations")}
+          >
+            <MessagesSquare />
+          </Button>
+          <h1 className="truncate text-sm font-medium">
+            {conversations?.find((c) => c.id === conversationId)?.title || t("chat.newChat")}
+          </h1>
+          {scopeId && (
+            <span className="ml-auto inline-flex max-w-[60%] items-center gap-1 rounded-full border bg-primary/5 py-0.5 pr-0.5 pl-2 text-xs">
+              <FileText className="size-3 shrink-0 text-primary" />
+              <span className="truncate" title={t("chat.scopedTo")}>
+                {activeScope?.title ?? "…"}
+              </span>
               <Button
                 size="icon-xs"
                 variant="ghost"
-                className="opacity-60 group-hover:opacity-100"
-                aria-label={`Delete ${c.title ?? "conversation"}`}
-                onClick={() => void removeConversation(c.id)}
+                className="size-5 rounded-full"
+                onClick={clearScope}
+                aria-label={t("chat.removeScope")}
                 disabled={streaming}
               >
-                <Trash2 />
+                <X className="size-3" />
               </Button>
-            </div>
-          ))}
-        </nav>
-      </aside>
-
-      <section className="flex min-h-0 flex-col gap-3">
-        <div className="flex min-h-[20rem] flex-1 flex-col gap-4 overflow-y-auto rounded-lg border p-4">
-          {messages.length === 0 ? (
-            <div className="m-auto max-w-sm text-center text-sm text-muted-foreground">
-              <p className="mb-1 font-medium text-foreground">팀 문서에 질문하세요</p>
-              <p>예: 연차는 며칠이에요? · 출장비는 어떻게 정산하나요? · How many sick days do I get?</p>
-            </div>
-          ) : (
-            messages.map((m) => (
-              <ChatMessage key={m.key} message={m} onOpen={openCitation} onFeedback={feedback} onRetry={retry} />
-            ))
+            </span>
           )}
-          <div ref={bottomRef} />
         </div>
 
-        <div className="flex flex-col gap-2 rounded-lg border p-2 focus-within:ring-2 focus-within:ring-ring/50">
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={onKeyDown}
-            rows={2}
-            maxLength={2000}
-            placeholder="질문을 입력하세요 (Enter: 보내기, Shift+Enter: 줄바꿈)"
-            aria-label="Message"
-            className="w-full resize-none bg-transparent px-2 py-1 text-sm outline-none"
-            autoFocus
-          />
-          <div className="flex items-center justify-between gap-2">
-            <Select
-              items={{ [ALL_TEAMS]: "All my teams", ...Object.fromEntries(teams.map((t) => [t.id, t.name])) }}
-              value={teamId}
-              onValueChange={(value) => value && setTeamId(value)}
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <div
+            ref={scrollRef}
+            onScroll={onScroll}
+            className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 py-4 sm:px-6"
+            aria-live="polite"
+          >
+            <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4">
+              {loadingMessages ? (
+                <div className="flex flex-col gap-4">
+                  <Skeleton className="ml-auto h-9 w-1/2 rounded-2xl" />
+                  <Skeleton className="h-24 w-4/5 rounded-2xl" />
+                </div>
+              ) : messages.length === 0 ? (
+                noDocuments ? (
+                  <EmptyDocuments />
+                ) : (
+                  <EmptyChat suggestions={suggested} onPick={(q) => void ask(q)} />
+                )
+              ) : (
+                messages.map((m) => (
+                  <ChatMessage
+                    key={m.key}
+                    message={m}
+                    canRegenerate={!streaming && m.key === lastAssistant?.key && conversationId !== null}
+                    onFeedback={(msg, v, c) => void feedback(msg, v, c)}
+                    onRetry={(msg) => askAgain(msg, false)}
+                    onRegenerate={(msg) => askAgain(msg, true)}
+                  />
+                ))
+              )}
+            </div>
+          </div>
+          {!atBottom && messages.length > 0 && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full shadow-md"
+              onClick={() => {
+                setAtBottom(true);
+                scrollToBottom(true);
+              }}
             >
-              <SelectTrigger size="sm" className="min-w-36" aria-label="Team">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL_TEAMS}>All my teams</SelectItem>
-                {teams.map((t) => (
-                  <SelectItem key={t.id} value={t.id}>
-                    {t.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {streaming ? (
-              <Button size="sm" variant="destructive" onClick={() => abortRef.current?.abort()}>
-                <Square />
-                Stop
-              </Button>
-            ) : (
-              <Button size="sm" onClick={send} disabled={!input.trim()}>
-                <Send />
-                Send
-              </Button>
-            )}
+              <ArrowDown />
+              {t("chat.scrollToLatest")}
+            </Button>
+          )}
+        </div>
+
+        <div className="border-t p-3 sm:px-6">
+          <div className="mx-auto flex max-w-3xl flex-col gap-2 rounded-xl border p-2 focus-within:ring-2 focus-within:ring-ring/50">
+            <textarea
+              ref={inputRef}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={onKeyDown}
+              rows={2}
+              maxLength={2000}
+              placeholder={t("chat.placeholder")}
+              aria-label={t("chat.messageLabel")}
+              className="w-full resize-none bg-transparent px-2 py-1 text-sm outline-none disabled:opacity-60"
+              disabled={noDocuments}
+              autoFocus
+            />
+            <div className="flex items-center justify-end gap-2">
+              {streaming ? (
+                <Button size="sm" variant="destructive" onClick={() => abortRef.current?.abort()} aria-keyshortcuts="Escape">
+                  <Square />
+                  {t("chat.stop")}
+                </Button>
+              ) : (
+                <Button size="sm" onClick={send} disabled={!input.trim() || noDocuments}>
+                  <Send />
+                  {t("chat.send")}
+                </Button>
+              )}
+            </div>
           </div>
         </div>
       </section>
+    </div>
+  );
+}
 
-      <DocumentTextSheet
-        document={opened?.document ?? null}
-        focusChunkId={opened?.chunkId ?? null}
-        getToken={getToken}
-        onClose={() => setOpened(null)}
-      />
+function EmptyChat({ suggestions, onPick }: { suggestions: string[] | null; onPick: (q: string) => void }) {
+  const { t } = useI18n();
+  return (
+    <div className="m-auto flex w-full max-w-lg flex-col items-center gap-4 text-center">
+      <span className="flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary">
+        <Sparkles className="size-6" />
+      </span>
+      <div>
+        <p className="font-semibold">{t("chat.emptyTitle")}</p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {suggestions?.length ? t("chat.emptyHint") : t("chat.emptyFallback")}
+        </p>
+      </div>
+      {suggestions === null ? (
+        <div className="grid w-full gap-2 sm:grid-cols-2">
+          {[0, 1].map((i) => (
+            <Skeleton key={i} className="h-12" />
+          ))}
+        </div>
+      ) : (
+        suggestions.length > 0 && (
+          <div className="grid w-full gap-2 sm:grid-cols-2">
+            {suggestions.map((q) => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => onPick(q)}
+                className="rounded-lg border bg-card px-3 py-2.5 text-left text-sm transition-colors hover:border-primary/50 hover:bg-muted"
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+        )
+      )}
     </div>
   );
 }

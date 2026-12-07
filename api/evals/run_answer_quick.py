@@ -67,6 +67,12 @@ class EvalStore:
     async def add_assistant_message(self, claims: dict[str, Any], conversation_id: UUID, record: AssistantRecord) -> None:
         pass
 
+    async def delete_last_turn(self, claims: dict[str, Any], conversation_id: UUID) -> None:
+        pass
+
+    async def rename_conversation(self, claims: dict[str, Any], conversation_id: UUID, title: str) -> bool:
+        return True
+
 
 def load_questions() -> list[Question]:
     rows = [json.loads(line) for line in QUESTIONS.read_text(encoding="utf-8").splitlines() if line.strip()]

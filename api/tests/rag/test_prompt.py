@@ -50,6 +50,9 @@ def test_system_prompt_has_every_rule() -> None:
         "같은 언어로 답하세요",  # answer language
         "언어가 달라도",  # an English question over Korean sources is still answerable
         "간결하게",  # concise
+        "직접적인 답을 1~2문장으로",  # short direct answer first
+        "문장 안에 넣으세요",  # citations inline, not collected at the end
+        "형식 예시",  # a worked example of the format
         "그대로 쓰세요",  # exact numbers / article names
     ]:
         assert rule in SYSTEM_PROMPT, rule

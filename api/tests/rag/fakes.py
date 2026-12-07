@@ -61,6 +61,7 @@ class FakeSearcher:
         self.vector = vector if vector is not None else unit_vector(0)
         self.searches = 0
         self.understood: list[tuple[str, list[HistoryMessage]]] = []
+        self.document_scopes: list[list[UUID] | None] = []
 
     async def understand(self, query: str, history: Sequence[HistoryMessage] | None = None) -> QueryUnderstanding:
         self.understood.append((query, list(history or [])))
@@ -70,6 +71,7 @@ class FakeSearcher:
                      document_ids: Sequence[UUID] | None = None, history: Sequence[HistoryMessage] | None = None,
                      top_k: int = 5, options: SearchOptions | None = None) -> SearchResponse:
         self.searches += 1
+        self.document_scopes.append(list(document_ids) if document_ids else None)
         return self.response
 
 
@@ -77,6 +79,7 @@ class MemoryChatStore:
     def __init__(self) -> None:
         self.conversations: dict[UUID, list[tuple[str, Any]]] = {}
         self.assistant: list[AssistantRecord] = []
+        self.titles: dict[UUID, str] = {}
 
     async def ensure_conversation(self, claims: dict[str, Any], conversation_id: UUID | None, title: str) -> tuple[UUID, bool]:
         if conversation_id is not None:
@@ -102,6 +105,16 @@ class MemoryChatStore:
         self.conversations[conversation_id].append(("assistant", record))
         self.assistant.append(record)
 
+    async def delete_last_turn(self, claims: dict[str, Any], conversation_id: UUID) -> None:
+        msgs = self.conversations[conversation_id]
+        last_user = max((i for i, (role, _) in enumerate(msgs) if role == "user"), default=None)
+        if last_user is not None:
+            del msgs[last_user:]
+
+    async def rename_conversation(self, claims: dict[str, Any], conversation_id: UUID, title: str) -> bool:
+        self.titles[conversation_id] = title
+        return conversation_id in self.conversations
+
 
 def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
     dot = sum(x * y for x, y in zip(a, b, strict=True))
@@ -122,12 +135,12 @@ class MemoryCacheBackend:
 
     async def nearest(self, claims: dict[str, Any], vector: Sequence[float], scope: str, embedding_model: str,
                       limit: int) -> list[CacheMatch]:
-        from core.rag.cache import team_scope
+        from core.rag.cache import cache_scope
 
         matches = [
             CacheMatch(entry, _cosine(vector, new.embedding))
             for new, entry in self.rows.values()
-            if team_scope(entry.team_ids) == scope and new.embedding_model == embedding_model and self._visible(claims, entry)
+            if cache_scope(entry.team_ids, entry.document_ids) == scope and new.embedding_model == embedding_model and self._visible(claims, entry)
         ]
         return sorted(matches, key=lambda m: -m.similarity)[:limit]
 
@@ -146,6 +159,7 @@ class MemoryCacheBackend:
             id=entry_id, question=entry.question, standalone_query=entry.standalone_query, answer=entry.answer,
             citations=entry.citations, team_ids=entry.team_ids, document_versions=entry.document_versions,
             model=entry.model, created_at=datetime.now(UTC), expires_at=entry.expires_at,
+            document_ids=entry.document_ids,
         ))
         return entry_id
 

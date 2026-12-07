@@ -93,6 +93,16 @@ class Settings(BaseSettings):
     chat_history_message_chars: int = 600  # each history message is cut to this length
     chat_rate_limit_per_minute: int = 10  # POST /chat, per user
     related_sources_count: int = 3  # "not found" answers show this many closest passages
+    # After the first answer of a new conversation, ask the "fast" model chain for a short
+    # title (one small LLM call). false = the trimmed first question is the title.
+    chat_auto_title: bool = False
+
+    # --- Documents UI + teams (Step 9) ---
+    signed_url_ttl_s: int = 300  # Storage signed URLs (PDF preview, download) expire after 5 minutes
+    documents_page_size_max: int = 100
+    invite_ttl_days: int = 7  # the database refuses more than 7
+    invite_lookup_rate_limit_per_minute: int = 20  # public invite lookups, per client IP
+    app_url: str = "http://localhost:3000"  # frontend base URL, used to build invite links
 
     # --- Semantic answer cache (Step 8) ---
     semantic_cache_enabled: bool = True

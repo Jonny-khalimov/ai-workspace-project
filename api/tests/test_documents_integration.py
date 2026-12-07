@@ -107,7 +107,7 @@ def test_upload_pdf_then_ready_then_text(
     assert any(b["type"] == "table" and "| 구분 |" in b["text"] for b in text["blocks"])
 
     listed = client.get("/documents", params={"team_id": str(team_id)}, headers=auth(user)).json()
-    assert [d["id"] for d in listed] == [doc["id"]]
+    assert [d["id"] for d in listed["items"]] == [doc["id"]] and listed["total"] == 1
 
 
 def test_upload_real_hwp_with_nfd_filename(

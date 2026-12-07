@@ -8,6 +8,7 @@
 
 `stream()` yields ChatEvents in this order:
     meta -> status(searching) -> status(generating) -> sources -> token* -> citations -> done
+         [-> title]   (new conversation + CHAT_AUTO_TITLE: a short LLM-made title)
 or an `error` event instead of the rest. If the consumer goes away (the user pressed Stop),
 the partial answer is saved with status "stopped".
 """
@@ -27,7 +28,15 @@ from core.llm.errors import AllProvidersBusyError, LLMError
 from core.llm.gateway import LLMGateway
 from core.rag.cache import CacheHit, LookupReport, SemanticCache, should_cache
 from core.rag.citations import CitationResult, citation_for, process_citations
-from core.rag.prompt import PromptSource, answer_token_budget, build_prompt, not_found_message, trim_history
+from core.llm.types import ChatMessage
+from core.rag.prompt import (
+    PromptSource,
+    answer_token_budget,
+    build_prompt,
+    not_found_message,
+    strip_citations,
+    trim_history,
+)
 from core.rag.store import AssistantRecord, ChatStore, MessageStatus, history_limit, make_title
 from core.retrieval.query import HistoryMessage
 from core.retrieval.search import QueryUnderstanding, SearchOptions, SearchResponse, SearchResult
@@ -35,9 +44,15 @@ from core.retrieval.search import QueryUnderstanding, SearchOptions, SearchRespo
 logger = logging.getLogger(__name__)
 
 type Claims = dict[str, Any]
-type EventName = Literal["meta", "status", "sources", "token", "citations", "done", "error"]
+type EventName = Literal["meta", "status", "sources", "token", "citations", "done", "error", "title"]
 
 CACHED_PIECE_CHARS = 24  # a cached answer is streamed in pieces of this size
+AUTO_TITLE_CHARS = 20
+AUTO_TITLE_TIMEOUT_S = 8.0
+AUTO_TITLE_PROMPT = (
+    "다음 질문과 답변을 보고 대화 제목을 한국어로 짧게 지으세요. 20자 이내, 따옴표와 마침표 없이 "
+    "제목만 쓰세요. 영어 질문이면 영어로 짓되 20자 이내로 쓰세요."
+)
 
 
 class Searcher(Protocol):
@@ -65,6 +80,7 @@ class AnswerConfig:
     history_turns: int = 4
     history_chars: int = 600
     related_count: int = 3
+    auto_title: bool = False
 
     @classmethod
     def from_settings(cls, s: Settings) -> "AnswerConfig":
@@ -77,6 +93,7 @@ class AnswerConfig:
             history_turns=s.chat_history_turns,
             history_chars=s.chat_history_message_chars,
             related_count=s.related_sources_count,
+            auto_title=s.chat_auto_title,
         )
 
 
@@ -99,6 +116,8 @@ class Turn:
     user_message_id: UUID
     assistant_message_id: UUID
     history: list[HistoryMessage]
+    document_ids: list[UUID] = field(default_factory=list)  # empty = all documents of the teams
+    bypass_cache: bool = False  # "regenerate": don't serve a cached answer, replace it instead
 
 
 @dataclass
@@ -142,6 +161,16 @@ def _source_json(source: PromptSource) -> dict[str, Any]:
     return citation_for(source, source.n).model_dump(mode="json")
 
 
+def clean_title(text: str, max_chars: int = AUTO_TITLE_CHARS) -> str:
+    """First line of the model's output, without quotes, "제목:" or a final period."""
+    line = next((ln.strip() for ln in text.strip().splitlines() if ln.strip()), "")
+    for prefix in ("제목:", "제목 :", "Title:"):
+        line = line.removeprefix(prefix).strip()
+    for _ in range(2):  # '"제목".' -> '제목'
+        line = line.strip("\"'“”‘’「」『』*# ").rstrip(".。").strip()
+    return line if len(line) <= max_chars else line[: max_chars - 1].rstrip() + "…"
+
+
 def friendly_error(err: BaseException) -> tuple[str, bool]:
     """(message for the user, retryable). Never shows internals."""
     if isinstance(err, AllProvidersBusyError):
@@ -169,14 +198,24 @@ class AnswerService:
     # ---- public API ----------------------------------------------------------------------
 
     async def start_turn(
-        self, question: str, claims: Claims, team_ids: Sequence[UUID], conversation_id: UUID | None = None
+        self,
+        question: str,
+        claims: Claims,
+        team_ids: Sequence[UUID],
+        conversation_id: UUID | None = None,
+        *,
+        document_ids: Sequence[UUID] | None = None,
+        regenerate: bool = False,
     ) -> Turn:
         """Create (or check) the conversation, load its history, save the user message.
-        Raises ConversationNotFoundError BEFORE any streaming starts (-> HTTP 404)."""
+        regenerate=True first removes the conversation's last question + answer (they are asked
+        again) and skips the cache. Raises ConversationNotFoundError BEFORE streaming starts."""
         if not team_ids:
             raise ValueError("team_ids must not be empty")
         title = make_title(question)
         conv_id, created = await self.store.ensure_conversation(claims, conversation_id, title)
+        if regenerate and not created:
+            await self.store.delete_last_turn(claims, conv_id)
         history = [] if created else await self.store.load_history(
             claims, conv_id, history_limit(self.config.history_turns)
         )
@@ -192,12 +231,23 @@ class AnswerService:
             user_message_id=user_message_id,
             assistant_message_id=uuid4(),
             history=history,
+            document_ids=sorted(set(document_ids or []), key=str),
+            bypass_cache=regenerate,
         )
 
     async def answer(
-        self, question: str, claims: Claims, team_ids: Sequence[UUID], conversation_id: UUID | None = None
+        self,
+        question: str,
+        claims: Claims,
+        team_ids: Sequence[UUID],
+        conversation_id: UUID | None = None,
+        *,
+        document_ids: Sequence[UUID] | None = None,
+        regenerate: bool = False,
     ) -> AsyncIterator[ChatEvent]:
-        turn = await self.start_turn(question, claims, team_ids, conversation_id)
+        turn = await self.start_turn(
+            question, claims, team_ids, conversation_id, document_ids=document_ids, regenerate=regenerate
+        )
         async for event in self.stream(turn):
             yield event
 
@@ -218,6 +268,12 @@ class AnswerService:
                     yield event
                 root.update(status=p.metadata.get("status"), cache_hit=p.metadata.get("cache_hit", False),
                             sources=len(p.sources), timings_ms=p.timings)
+                if turn.new_conversation and self.config.auto_title and p.metadata.get("status") in (
+                    "complete", "not_found"
+                ):
+                    title = await self._auto_title(turn, "".join(p.parts))
+                    if title:
+                        yield ChatEvent("title", {"conversation_id": str(turn.conversation_id), "title": title})
             except Exception as err:  # noqa: BLE001  (any failure becomes a friendly error event)
                 logger.exception("answer_failed conversation=%s", turn.conversation_id)
                 p.metadata["error"] = f"{type(err).__name__}: {str(err)[:300]}"
@@ -243,7 +299,8 @@ class AnswerService:
         p.metadata.update(standalone_query=understanding.standalone_query, rewrite_status=understanding.rewrite_status)
 
         # ---- semantic cache
-        if self.cache is not None and understanding.vector is not None and understanding.embedding_model:
+        if (self.cache is not None and understanding.vector is not None and understanding.embedding_model
+                and not turn.bypass_cache):
             t = time.perf_counter()
             hit, report = await self._lookup(turn, understanding)
             p.track("cache_lookup", t)
@@ -256,7 +313,8 @@ class AnswerService:
         # ---- search (rewrite + embedding come from the searcher's caches now)
         options = SearchOptions(rewrite=False if understanding.rewrite_status == "failed" else None)
         search = await self.searcher.search(
-            turn.question, turn.claims, turn.team_ids, history=history, top_k=cfg.top_k, options=options
+            turn.question, turn.claims, turn.team_ids, document_ids=turn.document_ids or None,
+            history=history, top_k=cfg.top_k, options=options,
         )
         p.timings.update({f"search_{k}": v for k, v in search.timings_ms.items()})
         p.metadata.update(
@@ -331,6 +389,8 @@ class AnswerService:
                     team_ids=turn.team_ids,
                     document_versions=versions,
                     model=p.model,
+                    document_ids=turn.document_ids,
+                    replace=turn.bypass_cache,
                 )
             except Exception:  # noqa: BLE001  (a cache failure must never fail an answer)
                 logger.warning("answer_cache_store_failed", exc_info=True)
@@ -338,7 +398,9 @@ class AnswerService:
     async def _lookup(self, turn: Turn, u: QueryUnderstanding) -> tuple[CacheHit | None, LookupReport]:
         assert self.cache is not None and u.vector is not None and u.embedding_model is not None
         try:
-            return await self.cache.lookup(turn.claims, u.vector, turn.team_ids, u.embedding_model)
+            return await self.cache.lookup(
+                turn.claims, u.vector, turn.team_ids, u.embedding_model, document_ids=turn.document_ids
+            )
         except Exception:  # noqa: BLE001  (no cache is better than no answer)
             logger.warning("answer_cache_lookup_failed", exc_info=True)
             return None, LookupReport()
@@ -379,6 +441,24 @@ class AnswerService:
         yield self._citations_event(result)
         await self._save(turn, p, "not_found", result)
         yield self._done_event(p, "not_found", cache_hit=False, uncited=False)
+
+    async def _auto_title(self, turn: Turn, answer: str) -> str | None:
+        """A short title from the "fast" model chain. Any failure keeps the trimmed question."""
+        messages = [
+            ChatMessage(role="system", content=AUTO_TITLE_PROMPT),
+            ChatMessage(role="user", content=f"질문: {turn.question}\n답변: {strip_citations(answer)[:600]}"),
+        ]
+        try:
+            with anyio.fail_after(AUTO_TITLE_TIMEOUT_S):
+                response = await self.gateway.generate(messages, task="fast", temperature=0.2, max_tokens=40)
+            title = clean_title(response.text)
+            if not title:
+                return None
+            await self.store.rename_conversation(turn.claims, turn.conversation_id, title)
+            return title
+        except Exception:  # noqa: BLE001  (a title is a nice-to-have)
+            logger.warning("auto_title_failed conversation=%s", turn.conversation_id, exc_info=True)
+            return None
 
     # ---- events + saving ---------------------------------------------------------------
 
