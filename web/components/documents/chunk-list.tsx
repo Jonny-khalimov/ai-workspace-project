@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronRight, Repeat2, Search } from "lucide-react";
-import { useState } from "react";
+import { type Ref, useEffect, useRef, useState } from "react";
 
 import { MarkdownTable } from "@/components/documents/markdown-table";
 import { Badge } from "@/components/ui/badge";
@@ -13,8 +13,15 @@ import { cn } from "@/lib/utils";
  * Repeated text (overlap from the previous chunk, a table's caption) is shown lighter,
  * so it is easy to see where each chunk really starts and ends.
  */
-export function ChunkList({ chunks }: { chunks: ChunkItem[] }) {
+export function ChunkList({ chunks, focusChunkId = null }: { chunks: ChunkItem[]; focusChunkId?: string | null }) {
   const [showTerms, setShowTerms] = useState(false);
+  const focusRef = useRef<HTMLElement | null>(null);
+
+  // Opened from a search result: bring that chunk into view.
+  useEffect(() => {
+    focusRef.current?.scrollIntoView({ block: "center" });
+  }, [focusChunkId, chunks]);
+
   if (chunks.length === 0) {
     return <p className="text-sm text-muted-foreground">No chunks. Reprocess the document to create them.</p>;
   }
@@ -38,13 +45,26 @@ export function ChunkList({ chunks }: { chunks: ChunkItem[] }) {
         Show search terms (what the keyword index stores for each chunk)
       </label>
       {chunks.map((chunk) => (
-        <ChunkCard key={chunk.id} chunk={chunk} showTerms={showTerms} />
+        <ChunkCard
+          key={chunk.id}
+          chunk={chunk}
+          showTerms={showTerms}
+          focused={chunk.id === focusChunkId}
+          ref={chunk.id === focusChunkId ? focusRef : undefined}
+        />
       ))}
     </div>
   );
 }
 
-function ChunkCard({ chunk, showTerms }: { chunk: ChunkItem; showTerms: boolean }) {
+type ChunkCardProps = {
+  chunk: ChunkItem;
+  showTerms: boolean;
+  focused: boolean;
+  ref?: Ref<HTMLElement>;
+};
+
+function ChunkCard({ chunk, showTerms, focused, ref }: ChunkCardProps) {
   // Repeated text is shown lighter: the overlap copied from the previous chunk (inside
   // `content`), or a table's caption (stored separately in `context`, not part of the table).
   const overlap = chunk.content.slice(0, chunk.overlap_chars).trimEnd();
@@ -58,7 +78,11 @@ function ChunkCard({ chunk, showTerms }: { chunk: ChunkItem; showTerms: boolean 
         : `p.${chunk.page_start}–${chunk.page_end}`;
 
   return (
-    <article className="rounded-xl border bg-card">
+    <article
+      ref={ref}
+      aria-current={focused ? "true" : undefined}
+      className={cn("scroll-mt-4 rounded-xl border bg-card", focused && "ring-2 ring-primary")}
+    >
       <header className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-xs">
         <span className="font-mono font-semibold">#{chunk.chunk_index}</span>
         <Badge variant={chunk.chunk_type === "table" ? "default" : "secondary"}>{chunk.chunk_type}</Badge>

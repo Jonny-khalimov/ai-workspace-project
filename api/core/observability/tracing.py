@@ -5,6 +5,8 @@ prompt SIZE, never the prompt or answer text and never keys.
 """
 
 import logging
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -40,6 +42,12 @@ class TraceSpan(Protocol):
     def finish(self, trace: CallTrace) -> None: ...
 
 
+class StageSpan(Protocol):
+    def update(self, **metadata: Any) -> None:
+        """Attach metadata (counts, models, flags; never user text) to the stage."""
+        ...
+
+
 class Tracer(Protocol):
     enabled: bool
 
@@ -47,7 +55,22 @@ class Tracer(Protocol):
         """Called when a gateway call begins; `finish` is called when it ends."""
         ...
 
+    def stage(self, name: str) -> AbstractContextManager[StageSpan]:
+        """A span around one pipeline stage (e.g. search.rerank). LLM calls made inside
+        it show up as its children in Langfuse."""
+        ...
+
     def flush(self) -> None: ...
+
+
+class _NoopStage:
+    def update(self, **metadata: Any) -> None:
+        pass
+
+
+@contextmanager
+def _noop_stage() -> Iterator[StageSpan]:
+    yield _NoopStage()
 
 
 class _NoopSpan:
@@ -61,8 +84,20 @@ class NoopTracer:
     def start(self, trace: CallTrace) -> TraceSpan:
         return _NoopSpan()
 
+    def stage(self, name: str) -> AbstractContextManager[StageSpan]:
+        return _noop_stage()
+
     def flush(self) -> None:
         pass
+
+
+class _LangfuseStage:
+    def __init__(self, observation: Any) -> None:
+        self._observation = observation
+        self.metadata: dict[str, Any] = {}
+
+    def update(self, **metadata: Any) -> None:
+        self.metadata.update(metadata)
 
 
 class _LangfuseSpan:
@@ -113,6 +148,34 @@ class LangfuseTracer:
             logger.warning("langfuse_trace_failed", exc_info=True)
             observation = None
         return _LangfuseSpan(observation)
+
+    @contextmanager
+    def stage(self, name: str) -> Iterator[StageSpan]:
+        try:
+            # "current" = LLM calls started inside this block become children of this span.
+            manager = self._client.start_as_current_observation(name=name, as_type="span")
+            observation = manager.__enter__()
+        except Exception:  # noqa: BLE001  (tracing must never break a request)
+            logger.warning("langfuse_trace_failed", exc_info=True)
+            yield _NoopStage()
+            return
+        stage = _LangfuseStage(observation)
+        error: BaseException | None = None
+        try:
+            yield stage
+        except BaseException as exc:
+            error = exc
+            raise
+        finally:
+            try:
+                observation.update(
+                    metadata=stage.metadata,
+                    level="ERROR" if error else "DEFAULT",
+                    status_message=f"{type(error).__name__}" if error else None,
+                )
+                manager.__exit__(None, None, None)
+            except Exception:  # noqa: BLE001
+                logger.warning("langfuse_trace_failed", exc_info=True)
 
     def flush(self) -> None:
         try:

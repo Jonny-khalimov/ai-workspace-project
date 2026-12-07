@@ -60,6 +60,27 @@ class Settings(BaseSettings):
     llm_request_deadline_s: float = 60.0  # total time budget for one gateway request
     llm_max_attempts: int = 2  # per model: 1 try + 1 short retry (429/5xx only, never timeouts)
 
+    # --- Search (Step 7) ---
+    # Reciprocal Rank Fusion: score = sum(weight / (rrf_k + rank)) over the keyword and vector lists.
+    search_keyword_weight: float = 1.0
+    search_vector_weight: float = 1.0
+    search_rrf_k: int = 60
+    search_candidates_per_retriever: int = 20  # top N from keyword AND from vector search
+    search_rerank_candidates: int = 15  # fused candidates sent to the reranker
+    search_max_chunks_per_doc: int = 3  # diversity: soft cap per document in the final list
+    # Added to the RRF score of chunks under the exact 제N조 the query names. Bigger than any
+    # possible RRF score (2 lists: 2/61 ≈ 0.033), so the named article always comes first.
+    search_article_boost: float = 0.05
+    search_relevance_threshold: float = 4.0  # best rerank score (0-10) below this = "not in the documents"
+    # Rewriting is skipped (to save quota) when there is no chat history AND the query either
+    # names an article (제N조) or is at least this many characters long (already specific).
+    search_specific_query_chars: int = 40
+    search_rewrite_timeout_s: float = 8.0
+    search_rerank_timeout_s: float = 20.0
+    search_rerank_snippet_chars: int = 300  # per candidate: heading path + start of content
+    search_cache_size: int = 512  # LRU entries for rewrites and for query embeddings
+    search_rate_limit_per_minute: int = 20  # POST /search, per user
+
     # --- Langfuse tracing (optional; no keys = no-op) ---
     langfuse_public_key: SecretStr | None = None
     langfuse_secret_key: SecretStr | None = None

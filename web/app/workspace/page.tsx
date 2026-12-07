@@ -1,4 +1,4 @@
-import { FileText } from "lucide-react";
+import { FileText, Search } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
@@ -69,6 +69,19 @@ async function WorkspaceContent() {
           <Link href="/workspace/documents" className={buttonVariants()}>
             <FileText />
             Open documents
+          </Link>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Search</CardTitle>
+          <CardDescription>Find passages in your team&apos;s documents by keyword and meaning</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Link href="/workspace/search" className={buttonVariants()}>
+            <Search />
+            Open search
           </Link>
         </CardContent>
       </Card>

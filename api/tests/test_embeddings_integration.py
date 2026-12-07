@@ -68,10 +68,16 @@ def get_doc(h: Harness, user: Any, document_id: str) -> dict[str, Any]:
 
 
 def keyword(h: Harness, user: Any, team_id: UUID, q: str) -> dict[str, Any]:
-    response = h.client.get("/dev/search/keyword", params={"team_id": str(team_id), "q": q}, headers=auth(user))
+    """Keyword side of POST /search (debug): the Kiwi terms and the chunks in keyword-rank order."""
+    response = h.client.post(
+        "/search",
+        json={"query": q, "team_id": str(team_id), "rewrite": False, "rerank": False, "debug": True, "top_k": 20},
+        headers=auth(user),
+    )
     assert response.status_code == 200, response.text
     body: dict[str, Any] = response.json()
-    return body
+    hits = [r for r in body["results"] if r["scores"]["keyword_rank"] is not None]
+    return {"terms": body["debug"]["keyword_terms"], "results": sorted(hits, key=lambda r: r["scores"]["keyword_rank"])}
 
 
 def test_every_chunk_gets_keywords_and_search_finds_the_article(
@@ -94,8 +100,9 @@ def test_every_chunk_gets_keywords_and_search_finds_the_article(
     article = keyword(harness, user, team_id, "제12조")
     assert article["results"][0]["heading_path"][-1] == "제12조(경조사휴가)"
 
-    # Another company asking about this team's id: RLS hides every chunk.
-    assert keyword(harness, intruder, team_id, "연차")["results"] == []
+    # Another company asking about this team's id: rejected before any search runs.
+    response = harness.client.post("/search", json={"query": "연차", "team_id": str(team_id)}, headers=auth(intruder))
+    assert response.status_code == 403
 
 
 def test_ready_before_embedding_then_quota_gives_partial_and_retry_finishes(

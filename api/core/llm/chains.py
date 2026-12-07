@@ -45,6 +45,10 @@ def build_chains(models: Mapping[str, Sequence[str]]) -> dict[Task, list[ModelRe
     fast:   GROQ[last] -> Gemini lite models -> GROQ[0] -> OPENROUTER
     json:   GEMINI[0] -> GROQ[0] -> rest of GEMINI
     vision: GEMINI only
+    rerank: Gemini lite models -> GROQ -> rest of GEMINI
+            (one big prompt with ~15 passages: start where tokens-per-minute is large,
+            250K on flash-lite vs 8K on Groq; the best flash model is the last resort
+            because its daily quota is tiny)
     """
 
     def refs(provider: str) -> list[ModelRef]:
@@ -56,6 +60,7 @@ def build_chains(models: Mapping[str, Sequence[str]]) -> dict[Task, list[ModelRe
         "fast": groq[-1:] + [r for r in gemini if is_lite(r.model)] + groq[:1] + openrouter,
         "json": gemini[:1] + groq[:1] + gemini[1:],
         "vision": list(gemini),
+        "rerank": [r for r in gemini if is_lite(r.model)] + groq + [r for r in gemini if not is_lite(r.model)],
     }
     return {task: _dedupe(chain) for task, chain in chains.items()}
 

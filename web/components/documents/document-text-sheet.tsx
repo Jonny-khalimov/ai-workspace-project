@@ -1,6 +1,7 @@
 "use client";
 
 import { TriangleAlert } from "lucide-react";
+import { useState } from "react";
 
 import { ChunkList } from "@/components/documents/chunk-list";
 import { MarkdownTable } from "@/components/documents/markdown-table";
@@ -10,16 +11,26 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { type Block, type DocumentItem, getDocumentChunks, getDocumentText } from "@/lib/documents";
 
+/** What the panel needs: a full DocumentItem (documents page) or a search result's document. */
+export type SheetDocument = Pick<DocumentItem, "id" | "title"> & { chunk_count?: number | null };
+
 type Props = {
-  document: DocumentItem | null;
+  document: SheetDocument | null;
   getToken: () => Promise<string>;
   onClose: () => void;
+  /** Open on the Chunks tab, scrolled to and highlighting this chunk (from a search result). */
+  focusChunkId?: string | null;
 };
 
-export function DocumentTextSheet({ document, getToken, onClose }: Props) {
+export function DocumentTextSheet({ document, getToken, onClose, focusChunkId = null }: Props) {
   const documentId = document?.id ?? null;
   const text = useDocumentData(documentId, getDocumentText, getToken);
   const chunks = useDocumentData(documentId, getDocumentChunks, getToken);
+  const wantedTab = focusChunkId ? "chunks" : "text";
+  // The tab follows the latest opening (document + focused chunk) until the user clicks a tab.
+  const openKey = `${documentId}:${focusChunkId}`;
+  const [picked, setPicked] = useState<{ key: string; tab: string } | null>(null);
+  const tab = picked?.key === openKey ? picked.tab : wantedTab;
 
   return (
     <Sheet open={document !== null} onOpenChange={(open) => !open && onClose()}>
@@ -35,7 +46,11 @@ export function DocumentTextSheet({ document, getToken, onClose }: Props) {
           </SheetDescription>
         </SheetHeader>
 
-        <Tabs defaultValue="text" className="min-h-0 flex-1 gap-0">
+        <Tabs
+          value={tab}
+          onValueChange={(value) => setPicked({ key: openKey, tab: String(value) })}
+          className="min-h-0 flex-1 gap-0"
+        >
           <TabsList className="mx-4 mt-3">
             <TabsTrigger value="text">Extracted text</TabsTrigger>
             <TabsTrigger value="chunks">
@@ -64,7 +79,7 @@ export function DocumentTextSheet({ document, getToken, onClose }: Props) {
           <TabsContent value="chunks" className="overflow-y-auto p-4">
             {chunks.status === "loading" && <p className="text-sm text-muted-foreground">Loading…</p>}
             {chunks.status === "error" && <p className="text-sm text-destructive">{chunks.message}</p>}
-            {chunks.status === "ok" && <ChunkList chunks={chunks.data} />}
+            {chunks.status === "ok" && <ChunkList chunks={chunks.data} focusChunkId={focusChunkId} />}
           </TabsContent>
         </Tabs>
       </SheetContent>

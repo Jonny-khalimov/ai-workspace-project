@@ -51,6 +51,13 @@ Open http://localhost:3000. The page should show "API connected".
 cd api
 uv run pytest                  # fast offline tests (default: skips live + integration)
 uv run pytest -m integration   # needs `supabase start`
-uv run pytest -m live          # real LLM calls; uses free-tier quota
+uv run pytest -m live          # real LLM calls; uses free-tier quota (search test also needs Supabase)
 uv run pytest -m ""            # everything
+```
+
+Quick search evaluation (needs Supabase, the 취업규칙 fixture uploaded, and LLM quota):
+
+```bash
+cd api
+uv run python -m evals.run_search_quick
 ```

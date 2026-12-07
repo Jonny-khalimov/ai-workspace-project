@@ -57,6 +57,7 @@ def test_build_chains_order() -> None:
     assert keys["fast"] == ["groq:q2", "gemini:g2-lite", "gemini:g3-lite", "groq:q1", "openrouter:o1"]
     assert keys["json"] == ["gemini:g1", "groq:q1", "gemini:g2-lite", "gemini:g3-lite"]
     assert keys["vision"] == ["gemini:g1", "gemini:g2-lite", "gemini:g3-lite"]
+    assert keys["rerank"] == ["gemini:g2-lite", "gemini:g3-lite", "groq:q1", "groq:q2", "gemini:g1"]
 
 
 def test_build_chains_without_disabled_provider() -> None:

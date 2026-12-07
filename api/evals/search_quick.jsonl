@@ -1,0 +1,12 @@
+{"id": "q01", "type": "exact", "question": "제12조 내용", "expected": ["제12조"]}
+{"id": "q02", "type": "exact", "question": "제6조에서 정한 연장근무 한도는?", "expected": ["제6조"]}
+{"id": "q03", "type": "plain", "question": "연차는 며칠이에요?", "expected": ["제10조"]}
+{"id": "q04", "type": "paraphrase", "question": "가족이 돌아가시면 휴가 며칠?", "expected": ["제12조"]}
+{"id": "q05", "type": "paraphrase", "question": "아프면 회사를 며칠까지 쉴 수 있어요?", "expected": ["제11조"]}
+{"id": "q06", "type": "paraphrase", "question": "점심시간은 몇 시부터인가요?", "expected": ["제5조"]}
+{"id": "q07", "type": "paraphrase", "question": "이 규칙은 언제부터 시행되나요?", "expected": ["부칙 제1조"]}
+{"id": "q08", "type": "compound", "question": "출장비 정산", "expected": ["제13조", "제15조"]}
+{"id": "q09", "type": "compound", "question": "해외 출장 숙박비 한도", "expected": ["제13조"]}
+{"id": "q10", "type": "follow_up", "question": "그럼 3년 넘게 일하면요?", "history": [{"role": "user", "content": "연차는 며칠이에요?"}, {"role": "assistant", "content": "1년간 80% 이상 출근한 직원은 15일의 유급휴가를 받습니다."}], "expected": ["제10조"]}
+{"id": "q11", "type": "no_answer", "question": "주차장 이용 요금은 얼마인가요?", "expected": []}
+{"id": "q12", "type": "no_answer", "question": "재택근무는 일주일에 몇 번까지 할 수 있나요?", "expected": []}
