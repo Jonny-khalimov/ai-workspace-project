@@ -5,13 +5,25 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { ChatMessage, type UiMessage } from "@/components/chat/chat-message";
+import type { ApprovalState } from "@/components/chat/approval-card";
+import { ChatMessage, type UiAgent, type UiMessage } from "@/components/chat/chat-message";
 import { ConversationList } from "@/components/chat/conversation-list";
 import { EmptyDocuments, useReadyCount } from "@/components/shell/empty-documents";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { errorMessage } from "@/lib/api";
+import {
+  type ActionOut,
+  type AgentInfo,
+  type AgentStep,
+  type Artifact,
+  type CalendarPayload,
+  type EmailPayload,
+  approveAction,
+  getAction,
+  rejectAction,
+} from "@/lib/agent";
+import { ApiError, errorMessage } from "@/lib/api";
 import {
   type ChatEvent,
   type Conversation,
@@ -26,6 +38,79 @@ import {
 import { getDocument, getSuggestions } from "@/lib/documents";
 import { useI18n } from "@/lib/i18n";
 import { useWorkspace } from "@/lib/workspace";
+
+function agentFromStored(info: AgentInfo | null): UiAgent | null {
+  if (!info) return null;
+  return {
+    runId: info.run_id,
+    steps: info.steps ?? [],
+    artifacts: info.artifacts ?? [],
+    approval: info.approval ?? null,
+    // The real state is fetched from /agent/actions/{id} after loading.
+    approvalState: info.approval ? { status: "pending" } : null,
+    llmCalls: info.llm_calls ?? null,
+  };
+}
+
+const emptyAgent = (runId: string | null): UiAgent => ({
+  runId, steps: [], artifacts: [], approval: null, approvalState: null, llmCalls: null,
+});
+
+function artifactKey(a: Artifact): string {
+  switch (a.kind) {
+    case "report":
+      return `report:${a.report_id}`;
+    case "compare":
+      return `compare:${a.doc_a.id}:${a.doc_b.id}`;
+    case "summary":
+      return `summary:${a.document_id}`;
+    case "action":
+      return `action:${a.action_id}:${a.status}`;
+  }
+}
+
+function upsertStep(steps: AgentStep[], step: AgentStep): AgentStep[] {
+  const i = steps.findIndex((s) => s.id === step.id);
+  if (i === -1) return [...steps, step];
+  return steps.map((s, j) => (j === i ? { ...s, ...step } : s));
+}
+
+const timeOf = (iso: string | null | undefined, locale: string) =>
+  new Date(iso ?? Date.now()).toLocaleTimeString(locale === "ko" ? "ko-KR" : "en-US", { hour: "2-digit", minute: "2-digit" });
+
+function stateFromAction(a: ActionOut, locale: string): ApprovalState {
+  switch (a.status) {
+    case "executed":
+      return { status: "executed", time: timeOf(a.executed_at, locale) };
+    case "failed":
+      return { status: "failed", error: a.error };
+    case "rejected":
+      return { status: "rejected" };
+    case "expired":
+      return { status: "expired" };
+    case "approved": // approved but not executed (the stream was cut): nothing more to do here
+      return { status: "failed", error: a.error };
+    default:
+      return { status: "pending" };
+  }
+}
+
+/** A resumed run repeats the earlier steps/results in its state: show each one only once per run. */
+function visibleParts(messages: UiMessage[]): Map<string, { steps: AgentStep[]; artifacts: Artifact[] }> {
+  const seenSteps = new Set<string>();
+  const seenArtifacts = new Set<string>();
+  const out = new Map<string, { steps: AgentStep[]; artifacts: Artifact[] }>();
+  for (const m of messages) {
+    if (!m.agent) continue;
+    const run = m.agent.runId ?? m.key;
+    const steps = m.agent.steps.filter((s) => !seenSteps.has(`${run}:${s.id}`));
+    const artifacts = m.agent.artifacts.filter((a) => !seenArtifacts.has(`${run}:${artifactKey(a)}`));
+    steps.forEach((s) => seenSteps.add(`${run}:${s.id}`));
+    artifacts.forEach((a) => seenArtifacts.add(`${run}:${artifactKey(a)}`));
+    out.set(m.key, { steps, artifacts });
+  }
+  return out;
+}
 
 function fromStored(m: StoredMessage, question: string | null, errorText: string): UiMessage {
   return {
@@ -44,6 +129,7 @@ function fromStored(m: StoredMessage, question: string | null, errorText: string
     feedback: m.feedback,
     error: m.status === "error" ? errorText : null,
     question,
+    agent: agentFromStored(m.agent),
   };
 }
 
@@ -64,13 +150,14 @@ function newMessage(role: UiMessage["role"], content: string, question: string |
     feedback: null,
     error: null,
     question,
+    agent: null,
   };
 }
 
 const NEAR_BOTTOM_PX = 80;
 
 export function ChatView() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { teamId } = useWorkspace();
   const router = useRouter();
   const pathname = usePathname();
@@ -163,26 +250,22 @@ export function ChatView() {
   const update = (key: string, change: (m: UiMessage) => Partial<UiMessage>) =>
     setMessages((all) => all.map((m) => (m.key === key ? { ...m, ...change(m) } : m)));
 
-  async function ask(question: string, history: UiMessage[] = messages, regenerate = false) {
-    if (!question.trim() || streaming) return;
-    const user = newMessage("user", question);
-    const answer = newMessage("assistant", "", question);
-    setMessages([...history, user, answer]);
-    setStreaming(true);
-    setAtBottom(true);
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    const onEvent = (e: ChatEvent) => {
+  /** One SSE handler for /chat and the approval continuation (`userKey` is null there). */
+  function handleEvents(answerKey: string, userKey: string | null) {
+    const setAgent = (change: (a: UiAgent) => Partial<UiAgent>) =>
+      update(answerKey, (m) => ({ agent: { ...(m.agent ?? emptyAgent(null)), ...change(m.agent ?? emptyAgent(null)) } }));
+    return (e: ChatEvent) => {
       switch (e.event) {
         case "meta":
           setConversationId(e.data.conversation_id);
-          update(user.key, () => ({ id: e.data.user_message_id }));
-          update(answer.key, () => ({ id: e.data.assistant_message_id }));
+          if (userKey) update(userKey, () => ({ id: e.data.user_message_id }));
+          update(answerKey, () => ({ id: e.data.assistant_message_id }));
+          if (e.data.route === "agent") setAgent(() => ({ runId: e.data.run_id ?? null }));
+          if (e.data.resumed) break;
           if (e.data.new_conversation) {
             const now = new Date().toISOString();
             setConversations((all) => [
-              { id: e.data.conversation_id, title: e.data.conversation_title, created_at: now, updated_at: now },
+              { id: e.data.conversation_id, title: e.data.conversation_title ?? null, created_at: now, updated_at: now },
               ...(all ?? []),
             ]);
           } else {
@@ -197,36 +280,151 @@ export function ChatView() {
           }
           break;
         case "status":
-          update(answer.key, () => ({ stage: e.data.stage }));
+          update(answerKey, () => ({ stage: e.data.stage }));
           break;
         case "sources":
-          update(answer.key, () => (e.data.kind === "related" ? { related: e.data.sources } : { sources: e.data.sources }));
+          update(answerKey, () => (e.data.kind === "related" ? { related: e.data.sources } : { sources: e.data.sources }));
           break;
         case "token":
-          update(answer.key, (m) => ({ content: m.content + e.data.text }));
+          update(answerKey, (m) => ({ content: m.content + e.data.text }));
           break;
         case "citations":
-          update(answer.key, () => ({ content: e.data.content, citations: e.data.citations, uncited: e.data.uncited }));
+          update(answerKey, () => ({ content: e.data.content, citations: e.data.citations, uncited: e.data.uncited }));
           break;
         case "done":
-          update(answer.key, () => ({
+          update(answerKey, () => ({
             status: e.data.status,
             model: e.data.model,
             cacheHit: e.data.cache_hit,
             uncited: e.data.uncited,
             stage: null,
           }));
+          if (e.data.agent) setAgent((a) => ({ llmCalls: e.data.agent?.llm_calls ?? a.llmCalls }));
           break;
         case "title": // CHAT_AUTO_TITLE: a short LLM-made title replaces the trimmed question
           setConversations((all) =>
             (all ?? []).map((c) => (c.id === e.data.conversation_id ? { ...c, title: e.data.title } : c)),
           );
           break;
+        case "agent_step":
+          update(answerKey, () => ({ stage: null }));
+          setAgent((a) => ({ steps: upsertStep(a.steps, e.data) }));
+          break;
+        case "tool_result": {
+          const { artifact, step_id, summary } = e.data;
+          setAgent((a) => ({
+            steps: a.steps.map((s) => (s.id === step_id && s.ok ? { ...s, summary } : s)),
+            artifacts: artifact ? [...a.artifacts.filter((x) => artifactKey(x) !== artifactKey(artifact)), artifact] : a.artifacts,
+          }));
+          if (artifact?.kind === "action") {
+            const state: ApprovalState =
+              artifact.status === "executed"
+                ? { status: "executed", time: timeOf(null, locale) }
+                : artifact.status === "failed"
+                  ? { status: "failed", error: artifact.error }
+                  : { status: artifact.status === "expired" ? "expired" : "rejected" };
+            setApprovalState(artifact.action_id, state);
+          }
+          break;
+        }
+        case "approval_required":
+          setAgent(() => ({ approval: e.data, approvalState: { status: "pending" } }));
+          break;
         case "error":
-          update(answer.key, () => ({ status: "error", error: e.data.message, stage: null }));
+          update(answerKey, () => ({ status: "error", error: e.data.message, stage: null }));
           break;
       }
     };
+  }
+
+  const setApprovalState = (actionId: string, state: ApprovalState) =>
+    setMessages((all) =>
+      all.map((m) => (m.agent?.approval?.action_id === actionId ? { ...m, agent: { ...m.agent, approvalState: state } } : m)),
+    );
+
+  const showFinalPayload = (actionId: string, payload: EmailPayload | CalendarPayload) =>
+    setMessages((all) =>
+      all.map((m) =>
+        m.agent?.approval?.action_id === actionId
+          ? { ...m, agent: { ...m.agent, approval: { ...m.agent.approval, payload, final: true } } }
+          : m,
+      ),
+    );
+
+  /** Approve (maybe edited) or reject a pending action; the rest of the run streams into a new answer. */
+  async function decide(m: UiMessage, decision: "approve" | "reject", edited?: EmailPayload | CalendarPayload) {
+    const approval = m.agent?.approval;
+    if (!approval || streaming) return;
+    const previous = m.agent?.approvalState ?? { status: "pending" as const };
+    setApprovalState(approval.action_id, { status: "submitting" });
+    const answer = newMessage("assistant", "");
+    answer.stage = null;
+    answer.agent = emptyAgent(approval.run_id);
+    let added = false;
+    const handler = handleEvents(answer.key, null);
+    const onEvent = (e: ChatEvent) => {
+      if (!added) {
+        added = true; // the server accepted the decision: show the continuation
+        setMessages((all) => [...all, answer]);
+        setAtBottom(true);
+      }
+      handler(e);
+    };
+    setStreaming(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    try {
+      if (decision === "approve") await approveAction(approval.action_id, edited ?? null, onEvent, controller.signal);
+      else await rejectAction(approval.action_id, onEvent, controller.signal);
+      if (decision === "reject") setApprovalState(approval.action_id, { status: "rejected" });
+    } catch (err) {
+      if (!added) {
+        // Refused before anything ran: blocked recipient (422), expired (410) or already handled (409).
+        if (err instanceof ApiError && err.status === 410) setApprovalState(approval.action_id, { status: "expired" });
+        else if (err instanceof ApiError && err.status === 409) {
+          const fresh = await getAction(approval.action_id).catch(() => null);
+          setApprovalState(approval.action_id, fresh ? stateFromAction(fresh, locale) : previous);
+        } else setApprovalState(approval.action_id, previous);
+        if (decision === "approve" && !(err instanceof ApiError && (err.status === 410 || err.status === 409))) throw err;
+        if (decision === "reject" || (err instanceof ApiError && err.status !== 422)) {
+          toast.error(errorMessage(err, t("common.unknownError")));
+        }
+      } else if (controller.signal.aborted) {
+        update(answer.key, () => ({ status: "stopped", stage: null }));
+      } else {
+        update(answer.key, () => ({ status: "error", error: errorMessage(err, t("chat.errorGeneric")), stage: null }));
+      }
+    } finally {
+      if (added) {
+        update(answer.key, (x) => (x.status === "streaming" ? { status: "error", error: t("chat.disconnected"), stage: null } : {}));
+        // If the stream ended without the action result, ask the server what happened.
+        const fresh = await getAction(approval.action_id).catch(() => null);
+        if (fresh && fresh.status !== "pending") {
+          setMessages((all) =>
+            all.map((x) =>
+              x.agent?.approval?.action_id === approval.action_id && x.agent.approvalState?.status === "submitting"
+                ? { ...x, agent: { ...x.agent, approvalState: stateFromAction(fresh, locale) } }
+                : x,
+            ),
+          );
+        }
+      }
+      abortRef.current = null;
+      setStreaming(false);
+    }
+  }
+
+  async function ask(question: string, history: UiMessage[] = messages, regenerate = false) {
+    if (!question.trim() || streaming) return;
+    const user = newMessage("user", question);
+    const answer = newMessage("assistant", "", question);
+    setMessages([...history, user, answer]);
+    setStreaming(true);
+    setAtBottom(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    const onEvent = handleEvents(answer.key, user.key);
 
     try {
       await streamChat(
@@ -293,6 +491,18 @@ export function ChatView() {
         }),
       );
       setAtBottom(true);
+      for (const m of stored) {
+        const actionId = m.agent?.approval?.action_id;
+        if (actionId) {
+          void getAction(actionId)
+            .then((a) => {
+              setApprovalState(actionId, stateFromAction(a, locale));
+              // Show what was really sent (the user may have edited the proposal).
+              if (a.final_payload) showFinalPayload(actionId, a.final_payload);
+            })
+            .catch(() => setApprovalState(actionId, { status: "expired" }));
+        }
+      }
     } catch (err) {
       toast.error(errorMessage(err, t("common.unknownError")));
     } finally {
@@ -352,6 +562,7 @@ export function ChatView() {
   // --- render ----------------------------------------------------------------------------
 
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+  const parts = visibleParts(messages);
   const noDocuments = readyCount === 0 && !scopeId;
   const list = (
     <ConversationList
@@ -437,6 +648,10 @@ export function ChatView() {
                     onFeedback={(msg, v, c) => void feedback(msg, v, c)}
                     onRetry={(msg) => askAgain(msg, false)}
                     onRegenerate={(msg) => askAgain(msg, true)}
+                    visibleSteps={parts.get(m.key)?.steps}
+                    visibleArtifacts={parts.get(m.key)?.artifacts}
+                    onApprove={(msg, edited) => decide(msg, "approve", edited)}
+                    onReject={(msg) => void decide(msg, "reject")}
                   />
                 ))
               )}

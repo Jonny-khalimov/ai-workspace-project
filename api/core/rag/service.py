@@ -44,7 +44,10 @@ from core.retrieval.search import QueryUnderstanding, SearchOptions, SearchRespo
 logger = logging.getLogger(__name__)
 
 type Claims = dict[str, Any]
-type EventName = Literal["meta", "status", "sources", "token", "citations", "done", "error", "title"]
+type EventName = Literal[
+    "meta", "status", "sources", "token", "citations", "done", "error", "title",
+    "agent_step", "tool_result", "approval_required",  # Step 10: agent runs
+]
 
 CACHED_PIECE_CHARS = 24  # a cached answer is streamed in pieces of this size
 AUTO_TITLE_CHARS = 20

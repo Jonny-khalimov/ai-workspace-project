@@ -93,7 +93,7 @@ def make_gateway(
     """Fake clock by default (instant tests). `real_time=True` for timeout/deadline tests,
     because asyncio timeouts run on the real clock."""
     clock = clock or FakeClock()
-    tasks: tuple[Task, ...] = ("answer", "fast", "json", "vision", "rerank")
+    tasks: tuple[Task, ...] = ("answer", "fast", "json", "vision", "rerank", "agent")
     gateway = LLMGateway(
         providers=providers,
         chains={task: chain for task in tasks},

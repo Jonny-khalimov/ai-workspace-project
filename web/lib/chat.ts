@@ -4,6 +4,7 @@
  * so we read the fetch() body ourselves and split it into events.
  */
 
+import type { AgentInfo, AgentStep, Approval, Artifact } from "@/lib/agent";
 import { API_URL, api, getToken, toApiError } from "@/lib/api";
 
 export type Citation = {
@@ -32,6 +33,7 @@ export type StoredMessage = {
   feedback: 1 | -1 | null;
   related: Citation[];
   uncited: boolean;
+  agent: AgentInfo | null; // Step 10: the agent run behind this answer (steps, results, approval)
   created_at: string;
 };
 
@@ -40,10 +42,14 @@ export type ChatEvent =
       event: "meta";
       data: {
         conversation_id: string;
-        conversation_title: string;
-        new_conversation: boolean;
-        user_message_id: string;
+        conversation_title?: string;
+        new_conversation?: boolean;
+        user_message_id?: string;
         assistant_message_id: string;
+        route?: "qa" | "agent";
+        run_id?: string;
+        resumed?: boolean; // the continuation after an approval
+        action_id?: string;
       };
     }
   | { event: "status"; data: { stage: "searching" | "generating" } }
@@ -66,8 +72,12 @@ export type ChatEvent =
         cost_usd: number | null;
         latency_ms: number;
         timings_ms: Record<string, number>;
+        agent?: Omit<AgentInfo, "artifacts">;
       };
     }
+  | { event: "agent_step"; data: AgentStep & { status: "running" | "ok" | "error" } }
+  | { event: "tool_result"; data: { step_id: string; tool: string; summary: string; artifact: Artifact | null } }
+  | { event: "approval_required"; data: Approval }
   | { event: "error"; data: { message: string; retryable: boolean } }
   | { event: "title"; data: { conversation_id: string; title: string } };
 
@@ -80,12 +90,18 @@ export type ChatRequest = {
 };
 
 /** Calls onEvent for every SSE event until the stream ends. Abort `signal` to stop (the server saves a partial answer). */
-export async function streamChat(
-  body: ChatRequest,
+export function streamChat(body: ChatRequest, onEvent: (event: ChatEvent) => void, signal: AbortSignal): Promise<void> {
+  return streamEvents("/chat", body, onEvent, signal);
+}
+
+/** POST `body` to `path` and read the text/event-stream answer (used by /chat and agent approvals). */
+export async function streamEvents(
+  path: string,
+  body: unknown,
   onEvent: (event: ChatEvent) => void,
   signal: AbortSignal,
 ): Promise<void> {
-  const res = await fetch(`${API_URL}/chat`, {
+  const res = await fetch(`${API_URL}${path}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${await getToken()}`, "Content-Type": "application/json" },
     body: JSON.stringify(body),

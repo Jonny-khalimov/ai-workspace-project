@@ -2,7 +2,8 @@
 
     uv run python tests/fixtures/make_fixtures.py
 
-Writes 연차휴가-generated.{pdf,docx,xlsx,hwpx} and 취업규칙-generated.{docx,pdf}
+Writes 연차휴가-generated.{pdf,docx,xlsx,hwpx}, 취업규칙-generated.{docx,pdf} and
+취업규칙-v2-generated.docx (the revised version used by compare_documents)
 next to this file (git-ignored). Tests call
 the make_* functions directly and keep the bytes in memory.
 The real HWP files (sample.hwp, sample-report.hwp) are NOT generated: see FIXTURES_NOTICE.md.
@@ -236,10 +237,44 @@ RULES: list[tuple[str, object]] = [
 ]
 
 
-def make_rules_docx() -> bytes:
+# --- 취업규칙 v2: a revised version, for compare_documents (Step 10) -------------------------
+# Exactly 4 changes against v1:
+#   1. 제5조(휴게)   wording: "자유롭게 이용할 수 있다" -> "자유롭게 사용할 수 있다"
+#   2. 제10조(연차휴가) 15일 -> 16일
+#   3. 제14조(법인카드) removed
+#   4. 제16조(재택근무) added
+V2_CHANGES = {
+    "제5조(휴게)": ("자유롭게 이용할 수 있다", "자유롭게 사용할 수 있다"),
+    "제10조(연차휴가)": ("15일의 유급휴가를 준다", "16일의 유급휴가를 준다"),
+}
+V2_REMOVED = "제14조(법인카드)"
+V2_ADDED = (
+    "제16조(재택근무) ① 직원은 부서장의 승인을 받아 주 2일 이내에서 재택근무를 할 수 있다. "
+    "② 재택근무를 하는 직원은 근무시간 중 메신저와 전화로 연락이 가능하여야 한다. "
+    "③ 회사는 재택근무에 필요한 노트북 등 장비를 지원한다."
+)
+
+
+def rules_v2() -> list[tuple[str, object]]:
+    rules: list[tuple[str, object]] = []
+    for kind, value in RULES:
+        if kind == "article" and str(value).startswith(V2_REMOVED):
+            continue
+        if kind == "article":
+            for label, (old, new) in V2_CHANGES.items():
+                if str(value).startswith(label):
+                    assert old in str(value), label
+                    value = str(value).replace(old, new)
+        if kind == "chapter" and value == "부칙":
+            rules.append(("article", V2_ADDED))
+        rules.append((kind, value))
+    return rules
+
+
+def make_rules_docx(rules: list[tuple[str, object]] | None = None) -> bytes:
     """취업규칙 as Word: Title + Heading 1 chapters; articles are PLAIN paragraphs (like real files)."""
     doc = Document()
-    for kind, value in RULES:
+    for kind, value in rules or RULES:
         if kind == "title":
             doc.add_heading(str(value), level=0)
         elif kind == "chapter":
@@ -313,6 +348,10 @@ class _PdfWriter:
         return data
 
 
+def make_rules_v2_docx() -> bytes:
+    return make_rules_docx(rules_v2())
+
+
 def make_rules_pdf() -> bytes:
     pdf = _PdfWriter()
     for kind, value in RULES:
@@ -331,11 +370,13 @@ def make_rules_pdf() -> bytes:
 
 MAKERS = {"pdf": make_pdf, "docx": make_docx, "xlsx": make_xlsx, "hwpx": make_hwpx}
 RULES_MAKERS = {"docx": make_rules_docx, "pdf": make_rules_pdf}
+RULES_V2_MAKERS = {"docx": make_rules_v2_docx}
 
 
 def main() -> None:
     outputs = [(f"연차휴가-generated.{ext}", make) for ext, make in MAKERS.items()]
     outputs += [(f"취업규칙-generated.{ext}", make) for ext, make in RULES_MAKERS.items()]
+    outputs += [(f"취업규칙-v2-generated.{ext}", make) for ext, make in RULES_V2_MAKERS.items()]
     for name, make in outputs:
         path = HERE / name
         path.write_bytes(make())

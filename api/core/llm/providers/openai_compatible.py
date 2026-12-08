@@ -5,6 +5,8 @@ Groq and OpenRouter both do, so they are the same class with a different
 """
 
 import base64
+import json
+import uuid
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
@@ -14,7 +16,7 @@ from pydantic import BaseModel
 
 from core.llm.base import LLMProvider
 from core.llm.errors import ProviderError, ProviderTimeoutError, TransientError, error_from_status
-from core.llm.types import ChatMessage, Completion
+from core.llm.types import ChatMessage, Completion, ToolCall, ToolCompletion, ToolSpec
 
 
 class OpenAICompatibleProvider(LLMProvider):
@@ -29,6 +31,20 @@ class OpenAICompatibleProvider(LLMProvider):
     def _to_messages(self, model: str, messages: Sequence[ChatMessage]) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []
         for m in messages:
+            if m.role == "tool":
+                result.append({"role": "tool", "tool_call_id": m.tool_call_id, "content": m.content})
+                continue
+            if m.tool_calls:
+                result.append({
+                    "role": "assistant",
+                    "content": m.content or None,
+                    "tool_calls": [
+                        {"id": c.id, "type": "function",
+                         "function": {"name": c.name, "arguments": json.dumps(c.arguments, ensure_ascii=False)}}
+                        for c in m.tool_calls
+                    ],
+                })
+                continue
             if m.images and model in self._vision_models:
                 content: Any = [{"type": "text", "text": m.content}] + [
                     {
@@ -86,6 +102,52 @@ class OpenAICompatibleProvider(LLMProvider):
         # The schema itself is in the prompt (added by the gateway) and validated afterwards.
         params = self._params(temperature, max_tokens) | {"response_format": {"type": "json_object"}}
         return await self._complete(model, messages, params)
+
+    async def generate_with_tools(
+        self,
+        model: str,
+        messages: Sequence[ChatMessage],
+        tools: Sequence[ToolSpec],
+        *,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> ToolCompletion:
+        params = self._params(temperature, max_tokens) | {
+            "tools": [
+                {"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.parameters}}
+                for t in tools
+            ],
+            "tool_choice": "auto",
+        }
+        try:
+            response = await self._client.chat.completions.create(
+                model=model, messages=self._to_messages(model, messages), **params  # type: ignore[call-overload]
+            )
+        except (openai.APIStatusError, openai.APIConnectionError) as exc:
+            raise self._error(exc, model) from exc
+        message = response.choices[0].message if response.choices else None
+        calls: list[ToolCall] = []
+        for call in (message.tool_calls if message else None) or []:
+            function = getattr(call, "function", None)
+            if function is None:
+                continue
+            try:
+                arguments = json.loads(function.arguments or "{}")
+            except json.JSONDecodeError:
+                # Keep the broken text: the caller's validation reports it back to the model.
+                arguments = {"__invalid_json__": (function.arguments or "")[:500]}
+            calls.append(ToolCall(
+                id=call.id or f"call_{uuid.uuid4().hex[:12]}",
+                name=function.name,
+                arguments=arguments if isinstance(arguments, dict) else {"__invalid_json__": str(arguments)[:500]},
+            ))
+        usage = response.usage
+        return ToolCompletion(
+            text=(message.content or "") if message else "",
+            tool_calls=calls,
+            tokens_in=usage.prompt_tokens if usage else 0,
+            tokens_out=usage.completion_tokens if usage else 0,
+        )
 
     async def _complete(self, model: str, messages: Sequence[ChatMessage], params: dict[str, Any]) -> Completion:
         try:

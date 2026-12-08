@@ -1,5 +1,5 @@
 from functools import lru_cache
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -104,6 +104,32 @@ class Settings(BaseSettings):
     invite_lookup_rate_limit_per_minute: int = 20  # public invite lookups, per client IP
     app_url: str = "http://localhost:3000"  # frontend base URL, used to build invite links
 
+    # --- Agent (Step 10) ---
+    agent_max_steps: int = 6  # model decisions per run (each may call tools); then a friendly stop
+    agent_deadline_s: float = 120.0  # working time per run segment (waiting for approval does not count)
+    agent_temperature: float = 0.2
+    agent_max_tokens: int = 2048  # per agent model turn
+    agent_tool_result_chars: int = 6000  # a tool result is cut to this before the model sees it
+    agent_history_turns: int = 3  # earlier question+answer pairs given to the agent
+    agent_action_ttl_minutes: int = 30  # a pending email/calendar approval expires after this
+    agent_max_recipients: int = 5
+    router_llm_timeout_s: float = 6.0  # "unclear" messages: the fast model decides, else "qa"
+    # Map-reduce summaries: chunks are grouped into map batches of at most this many tokens
+    # (fits Groq's 8K tokens-per-minute with room for the output).
+    summary_batch_tokens: int = 2500
+    summary_max_chunks: int = 80  # bigger documents are summarized section by section (and say so)
+    summary_max_tokens: int = 1200  # output per map / reduce call
+
+    # --- Email (Step 10) ---
+    # "mailpit": SMTP to the local Supabase Mailpit (nothing leaves the machine; UI on :54324).
+    # "resend": the Resend HTTP API (needs RESEND_API_KEY and a verified EMAIL_FROM domain).
+    email_provider: Literal["mailpit", "resend"] = "mailpit"
+    email_from: str = "AI Workspace <noreply@ai-workspace.local>"
+    smtp_host: str = "127.0.0.1"
+    smtp_port: int = 54325  # supabase/config.jsonc: local_smtp.smtp_port
+    mailpit_url: str = "http://127.0.0.1:54324"
+    resend_api_key: SecretStr | None = None
+
     # --- Semantic answer cache (Step 8) ---
     semantic_cache_enabled: bool = True
     semantic_cache_threshold: float = 0.95  # cosine similarity of the standalone-query embeddings
@@ -126,7 +152,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "gemini_api_key", "groq_api_key", "openrouter_api_key",
-        "langfuse_public_key", "langfuse_secret_key",
+        "langfuse_public_key", "langfuse_secret_key", "resend_api_key",
         mode="before",
     )
     @classmethod

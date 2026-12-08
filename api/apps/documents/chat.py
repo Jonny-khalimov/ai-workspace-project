@@ -12,11 +12,8 @@ when the response goes away we cancel that task, and the answer service saves th
 answer with status "stopped".
 """
 
-import asyncio
-import json
 import logging
 import math
-from collections.abc import AsyncIterator
 from datetime import timedelta
 from functools import lru_cache
 from typing import Annotated, Literal
@@ -27,12 +24,16 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.config import Settings, get_settings
+from apps.documents.agent import get_agent_service
 from apps.documents.search import get_searcher
+from apps.documents.sse import events_until_disconnect
 from core.auth import CurrentUser, get_current_user
 from core.db import DbPool, get_pool, user_connection
 from core.llm.gateway import LLMGateway, get_llm_gateway
 from core.rag.cache import PgCacheBackend, SemanticCache
-from core.rag.service import AnswerConfig, AnswerService, ChatEvent
+from core.agents.router import classify
+from core.agents.service import AgentService
+from core.rag.service import AnswerConfig, AnswerService
 from core.rag.store import ConversationNotFoundError, ConversationOut, MessageOut, PgChatStore
 from core.ratelimit import SlidingWindowLimiter
 from core.retrieval.search import HybridSearcher
@@ -100,43 +101,6 @@ def rate_limit(user: User, limiter: Annotated[SlidingWindowLimiter, Depends(get_
         )
 
 
-def sse(event: ChatEvent) -> str:
-    """One Server-Sent Event. `data` is always one line of JSON."""
-    return f"event: {event.event}\ndata: {json.dumps(event.data, ensure_ascii=False)}\n\n"
-
-
-# Running answer tasks. asyncio only keeps weak references to tasks, so we hold them here.
-_running: set[asyncio.Task[None]] = set()
-
-
-async def events_until_disconnect(events: AsyncIterator[ChatEvent]) -> AsyncIterator[str]:
-    """Run `events` in its own task and relay them as SSE text.
-
-    When the client disconnects, Starlette cancels the response; this generator's `finally`
-    then cancels the producer task, which raises CancelledError inside the answer service at
-    whatever it is waiting for (usually the next LLM token), and it saves a "stopped" answer.
-    """
-    queue: asyncio.Queue[ChatEvent | None] = asyncio.Queue()
-
-    async def produce() -> None:
-        try:
-            async for event in events:
-                queue.put_nowait(event)
-        finally:
-            queue.put_nowait(None)
-
-    task = asyncio.create_task(produce())
-    _running.add(task)
-    task.add_done_callback(_running.discard)
-    try:
-        while (event := await queue.get()) is not None:
-            yield sse(event)
-    finally:
-        if not task.done():
-            logger.info("chat_client_disconnected cancelling the answer")
-            task.cancel()
-
-
 async def my_team_ids(pool: DbPool, user: CurrentUser) -> list[UUID]:
     async with user_connection(pool, user.claims) as conn:
         cur = await conn.execute("select team_id from public.team_members where user_id = auth.uid()")
@@ -162,6 +126,9 @@ async def chat(
     user: User,
     pool: Pool,
     service: Annotated[AnswerService, Depends(get_answer_service)],
+    agent: Annotated[AgentService, Depends(get_agent_service)],
+    gateway: Annotated[LLMGateway, Depends(get_llm_gateway)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> StreamingResponse:
     my_teams = await my_team_ids(pool, user)
     if not my_teams:
@@ -174,9 +141,27 @@ async def chat(
         team_ids = await document_teams(pool, user, body.document_ids)
     if body.regenerate and body.conversation_id is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "regenerate needs a conversation_id.")
+    message = body.message.strip()
+    # Step 10: Q&A pipeline or agent? (rules first, the fast model only when unclear, failure = qa)
+    decision = await classify(message, gateway, timeout_s=settings.router_llm_timeout_s)
+    logger.info("chat_route route=%s source=%s reason=%s", decision.route, decision.source, decision.reason)
+    if decision.route == "agent":
+        try:
+            if body.regenerate and body.conversation_id is not None:
+                await agent.chat_store.delete_last_turn(user.claims, body.conversation_id)
+            agent_turn = await agent.start_turn(
+                message, user.claims, team_ids, body.conversation_id, document_ids=body.document_ids,
+            )
+        except ConversationNotFoundError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found.") from exc
+        return StreamingResponse(
+            events_until_disconnect(agent.stream(agent_turn)),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+        )
     try:
         turn = await service.start_turn(
-            body.message.strip(), user.claims, team_ids, body.conversation_id,
+            message, user.claims, team_ids, body.conversation_id,
             document_ids=body.document_ids, regenerate=body.regenerate,
         )
     except ConversationNotFoundError as exc:

@@ -61,3 +61,13 @@ Quick search evaluation (needs Supabase, the 취업규칙 fixture uploaded, and 
 cd api
 uv run python -m evals.run_search_quick
 ```
+
+Quick agent evaluation (Step 10; needs Supabase, BOTH 취업규칙 and 취업규칙 v2 uploaded in one team,
+and LLM quota). It never sends email: action tasks stop at the approval step.
+
+```bash
+cd api
+uv run python -m evals.run_agent_quick
+```
+
+Agent emails go to the local Mailpit inbox (http://127.0.0.1:54324) while `EMAIL_PROVIDER=mailpit`.

@@ -60,3 +60,16 @@ async def anon_connection(pool: DbPool) -> AsyncIterator[DbConnection]:
         await conn.execute("set local role anon")
         await conn.execute("select set_config('request.jwt.claims', '{}', true)")
         yield conn
+
+
+@asynccontextmanager
+async def service_connection(pool: DbPool) -> AsyncIterator[DbConnection]:
+    """A connection with the backend's OWN rights (RLS does not apply), in one transaction.
+
+    Only for writes users must not be able to do through the public API, such as the agent
+    audit log (agent_actions) and shared caches. The caller MUST have checked ownership
+    first (usually by reading the row through `user_connection`) and must put the verified
+    user id into the row itself.
+    """
+    async with pool.connection() as conn, conn.transaction():
+        yield conn

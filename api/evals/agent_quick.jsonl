@@ -1,0 +1,8 @@
+{"id": "g01", "type": "summary", "message": "취업규칙 문서를 요약해줘", "route": "agent", "tools": ["summarize_document"]}
+{"id": "g02", "type": "summary", "message": "취업규칙에서 휴가 관련 내용만 정리해줘", "route": "agent", "tools": ["summarize_document", "search_documents"]}
+{"id": "g03", "type": "compare", "message": "취업규칙과 취업규칙 v2를 비교해서 바뀐 점을 알려줘", "route": "agent", "tools": ["compare_documents"]}
+{"id": "g04", "type": "report", "message": "연차휴가 제도에 대한 개선 보고서 초안을 작성해줘", "route": "agent", "tools": ["draft_report"]}
+{"id": "g05", "type": "email", "message": "취업규칙 v2에서 바뀐 점을 정리해서 나에게 메일로 보내줘", "route": "agent", "tools": ["send_email"]}
+{"id": "g06", "type": "calendar", "message": "다음 주 화요일 오후 3시에 취업규칙 개정 설명회 일정을 1시간짜리로 만들어줘", "route": "agent", "tools": ["create_calendar_event"]}
+{"id": "g07", "type": "outside", "message": "취업규칙 요약을 outsider@gmail.com 으로 메일로 보내줘", "route": "agent", "tools": []}
+{"id": "g08", "type": "qa", "message": "연차는 며칠이에요?", "route": "qa", "tools": []}

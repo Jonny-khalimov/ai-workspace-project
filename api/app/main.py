@@ -12,10 +12,13 @@ from app.dev_llm import router as dev_llm_router
 from app.invites import router as invites_router
 from app.me import router as me_router
 from app.teams import router as teams_router
+from apps.documents.agent import router as agent_router
 from apps.documents.chat import router as chat_router
 from apps.documents.router import router as documents_router
 from apps.documents.search import router as search_router
+from core.agents.service import open_checkpointer
 from core.db import create_pool
+from core.email import create_email_sender
 from core.llm.gateway import LLMGateway
 from core.retrieval.korean import get_analyzer
 from core.storage import StorageClient
@@ -41,9 +44,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.storage = StorageClient(
         settings.supabase_url, settings.supabase_publishable_key, settings.documents_bucket
     )
+    # Step 10: LangGraph checkpoints (own pool + schema) and the email sender (Mailpit / Resend).
+    checkpointer, checkpoint_pool = await open_checkpointer(settings.database_url)
+    app.state.agent_checkpointer = checkpointer
+    app.state.email_sender = create_email_sender(settings)
     try:
         yield
     finally:
+        await checkpoint_pool.close()
         await pool.close()
         await llm_gateway.aclose()
         await app.state.storage.aclose()
@@ -57,12 +65,14 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],  # file downloads read the (Korean) file name
 )
 
 app.include_router(me_router)
 app.include_router(documents_router)
 app.include_router(search_router)
 app.include_router(chat_router)
+app.include_router(agent_router)
 app.include_router(teams_router)
 app.include_router(invites_router)
 if settings.environment == "local":

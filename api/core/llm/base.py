@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator, Sequence
 from pydantic import BaseModel
 
 from core.llm.errors import NotSupported
-from core.llm.types import ChatMessage, Completion, EmbedTask
+from core.llm.types import ChatMessage, Completion, EmbedTask, ToolCompletion, ToolSpec
 
 
 class LLMProvider(ABC):
@@ -51,6 +51,18 @@ class LLMProvider(ABC):
     ) -> Completion:
         """Return text that should be JSON for `schema`. The gateway validates it."""
         raise NotSupported(f"{self.name} does not support JSON output")
+
+    async def generate_with_tools(
+        self,
+        model: str,
+        messages: Sequence[ChatMessage],
+        tools: Sequence[ToolSpec],
+        *,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> ToolCompletion:
+        """Let the model answer with text OR ask for tool calls (normalized ToolCall list)."""
+        raise NotSupported(f"{self.name} does not support tool calling")
 
     async def embed(
         self, model: str, texts: Sequence[str], *, task: EmbedTask, dim: int

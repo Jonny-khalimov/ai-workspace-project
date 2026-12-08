@@ -68,6 +68,7 @@ class MessageOut(BaseModel):
     feedback: int | None
     related: list[Citation]  # "not found" answers: the closest passages (not citations)
     uncited: bool
+    agent: dict[str, Any] | None = None  # Step 10: agent run (steps, artifacts, approval)
     created_at: datetime
 
 
@@ -217,6 +218,7 @@ class PgChatStore:
                 feedback=r["feedback"],
                 related=[Citation.model_validate(c) for c in (r["metadata"] or {}).get("related", [])],
                 uncited=bool((r["metadata"] or {}).get("uncited", False)),
+                agent=(r["metadata"] or {}).get("agent"),
                 created_at=r["created_at"],
             )
             for r in rows

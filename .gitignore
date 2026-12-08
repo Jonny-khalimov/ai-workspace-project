@@ -19,3 +19,6 @@ out/
 Thumbs.db
 
 .claude/launch.json
+
+# Local-only test credentials (Step 10 browser checks)
+demo-data/local-test-account.md

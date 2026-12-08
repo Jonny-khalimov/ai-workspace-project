@@ -47,7 +47,19 @@ from core.llm.limits import Clock, DailyUsage, ModelState, RateLimiter, TokenBud
 from core.llm.pricing import estimate_cost_usd
 from core.llm.providers.gemini import GeminiProvider
 from core.llm.providers.openai_compatible import OpenAICompatibleProvider
-from core.llm.types import ChatMessage, Completion, EmbeddingResult, EmbedTask, JSONResult, LLMResponse, StreamChunk, Task
+from core.llm.types import (
+    ChatMessage,
+    Completion,
+    EmbeddingResult,
+    EmbedTask,
+    JSONResult,
+    LLMResponse,
+    StreamChunk,
+    Task,
+    ToolCompletion,
+    ToolResponse,
+    ToolSpec,
+)
 from core.observability.tracing import CallTrace, NoopTracer, Tracer, TraceSpan, create_tracer
 from core.tokens import estimate_tokens
 
@@ -84,6 +96,7 @@ class Needs:
     prompt_tokens: int = 0  # booked against the per-minute token budget before the call
     vision: bool = False
     json: bool = False
+    tools: bool = False
 
 
 class LocalLimitError(LLMError):
@@ -251,6 +264,38 @@ class LLMGateway:
                     ),
                 ]
         raise AssertionError("unreachable")
+
+    async def generate_with_tools(
+        self,
+        messages: Sequence[ChatMessage],
+        tools: Sequence[ToolSpec],
+        *,
+        task: Task = "agent",
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> ToolResponse:
+        """One model turn that may ask for tool calls (Step 10).
+
+        Same chain logic as every other call: models without `supports_tools` are skipped,
+        then retries, cooldowns, rate limits, fallback and tracing. The tool calls come back
+        normalized (id, name, arguments dict); the CALLER validates the arguments before
+        running anything, because a model can always produce wrong arguments.
+        """
+        completions: list[ToolCompletion] = []
+
+        async def call(ref: ModelRef) -> Completion:
+            completion = await self.providers[ref.provider].generate_with_tools(
+                ref.model, messages, tools, temperature=temperature, max_tokens=max_tokens
+            )
+            completions.append(completion)
+            return completion
+
+        tool_chars = sum(len(json.dumps(t.parameters)) + len(t.description) for t in tools)
+        response = await self._complete(
+            messages, task, "tools", call, max_tokens, json_mode=False, tools=True, extra_prompt_chars=tool_chars
+        )
+        calls = completions[-1].tool_calls if completions else []
+        return ToolResponse(**response.model_dump(), tool_calls=list(calls))
 
     async def stream(
         self,
@@ -465,8 +510,11 @@ class LLMGateway:
         *,
         json_mode: bool,
         deadline: float | None = None,
+        tools: bool = False,
+        extra_prompt_chars: int = 0,
     ) -> LLMResponse:
-        needs = self._needs(messages, task, max_tokens, json_mode=json_mode)
+        needs = self._needs(messages, task, max_tokens, json_mode=json_mode, tools=tools,
+                            extra_prompt_chars=extra_prompt_chars)
         trace = CallTrace(task=task, operation=operation, input_chars=_messages_chars(messages))
         span = self.tracer.start(trace)
         started = self._clock()
@@ -482,13 +530,27 @@ class LLMGateway:
         self._finish(trace, span, started, response=response)
         return response
 
-    def _needs(self, messages: Sequence[ChatMessage], task: Task, max_tokens: int | None, *, json_mode: bool) -> Needs:
-        prompt_tokens = sum(estimate_tokens(m.content) for m in messages)
+    def _needs(
+        self,
+        messages: Sequence[ChatMessage],
+        task: Task,
+        max_tokens: int | None,
+        *,
+        json_mode: bool,
+        tools: bool = False,
+        extra_prompt_chars: int = 0,
+    ) -> Needs:
+        # Tool calls in the history and the tool schemas are part of the prompt too.
+        chars = extra_prompt_chars + sum(
+            len(json.dumps(c.arguments, ensure_ascii=False)) for m in messages for c in m.tool_calls
+        )
+        prompt_tokens = sum(estimate_tokens(m.content) for m in messages) + (chars // 3)
         return Needs(
             tokens=prompt_tokens + (max_tokens or 0),
             prompt_tokens=prompt_tokens,
             vision=task == "vision" or any(m.images for m in messages),
             json=json_mode,
+            tools=tools,
         )
 
     def _state(self, ref: ModelRef) -> ModelState:
@@ -507,6 +569,8 @@ class LLMGateway:
             return "no vision support"
         if needs.json and not spec.supports_json:
             return "no JSON support"
+        if needs.tools and not spec.supports_tools:
+            return "no tool support"
         if needs.tokens > spec.max_context_tokens:
             return f"prompt too long (~{needs.tokens} > {spec.max_context_tokens} tokens)"
         if spec.tokens_per_minute and needs.prompt_tokens > spec.tokens_per_minute:

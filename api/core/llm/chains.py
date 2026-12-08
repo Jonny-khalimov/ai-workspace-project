@@ -49,6 +49,9 @@ def build_chains(models: Mapping[str, Sequence[str]]) -> dict[Task, list[ModelRe
             (one big prompt with ~15 passages: start where tokens-per-minute is large,
             250K on flash-lite vs 8K on Groq; the best flash model is the last resort
             because its daily quota is tiny)
+    agent:  Gemini lite models -> GROQ -> rest of GEMINI, tool-capable models only
+            (one agent task = several calls with growing prompts: lite models have
+            15 RPM / 250K TPM; flash has only 20 requests per DAY, so it is last)
     """
 
     def refs(provider: str) -> list[ModelRef]:
@@ -61,6 +64,12 @@ def build_chains(models: Mapping[str, Sequence[str]]) -> dict[Task, list[ModelRe
         "json": gemini[:1] + groq[:1] + gemini[1:],
         "vision": list(gemini),
         "rerank": [r for r in gemini if is_lite(r.model)] + groq + [r for r in gemini if not is_lite(r.model)],
+        "agent": [
+            r
+            for r in [r for r in gemini if is_lite(r.model)] + groq + [r for r in gemini if not is_lite(r.model)]
+            + openrouter
+            if r.spec.supports_tools
+        ],
     }
     return {task: _dedupe(chain) for task, chain in chains.items()}
 

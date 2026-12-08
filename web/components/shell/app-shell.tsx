@@ -6,6 +6,7 @@ import {
   FileText,
   Languages,
   LogOut,
+  Mail,
   Menu,
   MessagesSquare,
   PanelLeftClose,
@@ -16,7 +17,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { type ReactNode, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -30,6 +31,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { type AgentSettings, getAgentSettings } from "@/lib/agent";
 import { type MessageKey, useI18n } from "@/lib/i18n";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
@@ -205,7 +207,15 @@ function UserMenu() {
   const { me } = useWorkspace();
   const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
+  const [emailMode, setEmailMode] = useState<AgentSettings | null>(null);
   const name = me.fullName || me.email || "?";
+
+  // Step 10: show where agent emails go (local Mailpit inbox or real Resend delivery).
+  useEffect(() => {
+    getAgentSettings()
+      .then(setEmailMode)
+      .catch(() => setEmailMode(null));
+  }, []);
 
   async function logout() {
     setLoggingOut(true);
@@ -248,6 +258,26 @@ function UserMenu() {
             </DropdownMenuItem>
           ))}
         </DropdownMenuGroup>
+        {emailMode && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuLabel className="flex items-center gap-1.5">
+                <Mail className="size-3.5" />
+                {t("agent.emailMode")}:{" "}
+                <span className="text-foreground">
+                  {emailMode.email_provider === "mailpit" ? t("agent.emailMailpit") : t("agent.emailResend")}
+                </span>
+              </DropdownMenuLabel>
+              {emailMode.mailpit_url && (
+                <DropdownMenuItem onClick={() => window.open(emailMode.mailpit_url ?? "", "_blank", "noopener")}>
+                  <Mail />
+                  {t("agent.openMailpit")}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuGroup>
+          </>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => void logout()} disabled={loggingOut}>
           <LogOut />

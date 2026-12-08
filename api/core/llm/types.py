@@ -1,11 +1,11 @@
 """Data shapes shared by the gateway, providers and callers."""
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-type Role = Literal["system", "user", "assistant"]
-type Task = Literal["answer", "fast", "json", "vision", "rerank"]
+type Role = Literal["system", "user", "assistant", "tool"]
+type Task = Literal["answer", "fast", "json", "vision", "rerank", "agent"]
 type EmbedTask = Literal["document", "query"]
 
 
@@ -14,10 +14,35 @@ class ImageInput(BaseModel):
     mime_type: str = "image/png"
 
 
+class ToolSpec(BaseModel):
+    """A provider-neutral tool definition: what the model may call (Step 10)."""
+
+    name: str
+    description: str
+    parameters: dict[str, Any]  # JSON Schema of the arguments (an "object")
+
+
+class ToolCall(BaseModel):
+    """One tool call the model asked for, normalized across providers."""
+
+    id: str
+    name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    # Gemini 3 "thought signature": must be sent back with the call in the next turn.
+    # Base64 text (not bytes) so it can be stored in the JSON checkpoint.
+    signature: str | None = None
+
+
 class ChatMessage(BaseModel):
+    """role="tool" = the result of the tool call `tool_call_id` (named `name`).
+    An assistant message may carry `tool_calls` instead of (or next to) text."""
+
     role: Role
     content: str
     images: list[ImageInput] = Field(default_factory=list)
+    tool_calls: list[ToolCall] = Field(default_factory=list)
+    tool_call_id: str | None = None
+    name: str | None = None
 
 
 class Completion(BaseModel):
@@ -42,6 +67,16 @@ class LLMResponse(BaseModel):
     # "What this would cost on a paid tier". We use free tiers, so this is an estimate.
     estimated_cost_usd: float
     fallback_used: bool  # True if the chain's first model did not answer
+
+
+class ToolCompletion(Completion):
+    """A provider's answer to a tool-calling request: text and/or tool calls."""
+
+    tool_calls: list[ToolCall] = Field(default_factory=list)
+
+
+class ToolResponse(LLMResponse):
+    tool_calls: list[ToolCall] = Field(default_factory=list)
 
 
 class StreamChunk(BaseModel):

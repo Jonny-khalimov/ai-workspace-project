@@ -1,7 +1,9 @@
 """Google Gemini via the official `google-genai` SDK (async client: `client.aio`)."""
 
+import base64
 import math
 import re
+import uuid
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
@@ -14,13 +16,17 @@ from pydantic import BaseModel
 
 from core.llm.base import LLMProvider
 from core.llm.errors import ProviderError, ProviderTimeoutError, TransientError, error_from_status
-from core.llm.types import ChatMessage, Completion, EmbedTask
+from core.llm.types import ChatMessage, Completion, EmbedTask, ToolCall, ToolCompletion, ToolSpec
 
 # Gemini's documented task types for retrieval.
 _EMBED_TASK_TYPES: dict[EmbedTask, str] = {
     "document": "RETRIEVAL_DOCUMENT",
     "query": "RETRIEVAL_QUERY",
 }
+
+# Gemini 3 wants the "thought signature" of every earlier function call sent back. A call that
+# came from another provider (fallback) has none; Google documents this value for that case.
+SKIP_SIGNATURE = b"skip_thought_signature_validator"
 
 # google-genai uses httpx2 when installed, otherwise httpx. Network errors from either are transient.
 _NETWORK_ERRORS = (httpx.TransportError, httpx2.TransportError)
@@ -42,8 +48,23 @@ class GeminiProvider(LLMProvider):
         for m in messages:
             if m.role == "system":
                 continue
-            parts = [types.Part.from_text(text=m.content)]
+            if m.role == "tool":
+                # A tool result goes back as a function response, from the "user" side.
+                part = types.Part.from_function_response(
+                    name=m.name or "tool", response={"result": m.content}, id=m.tool_call_id
+                )
+                if contents and contents[-1].role == "user" and contents[-1].parts and contents[-1].parts[0].function_response:
+                    contents[-1].parts.append(part)  # several results of one turn = one Content
+                else:
+                    contents.append(types.Content(role="user", parts=[part]))
+                continue
+            parts = [types.Part.from_text(text=m.content)] if m.content or not m.tool_calls else []
             parts += [types.Part.from_bytes(data=img.data, mime_type=img.mime_type) for img in m.images]
+            for call in m.tool_calls:
+                parts.append(types.Part(
+                    function_call=types.FunctionCall(id=call.id, name=call.name, args=call.arguments),
+                    thought_signature=base64.b64decode(call.signature) if call.signature else SKIP_SIGNATURE,
+                ))
             contents.append(types.Content(role="user" if m.role == "user" else "model", parts=parts))
         return system, contents
 
@@ -148,6 +169,45 @@ class GeminiProvider(LLMProvider):
             raise self._error(exc, model) from exc
         tokens_in, tokens_out = self._usage(response)
         return Completion(text=response.text or "", tokens_in=tokens_in, tokens_out=tokens_out)
+
+    async def generate_with_tools(
+        self,
+        model: str,
+        messages: Sequence[ChatMessage],
+        tools: Sequence[ToolSpec],
+        *,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> ToolCompletion:
+        declarations = [
+            types.FunctionDeclaration(name=t.name, description=t.description, parameters_json_schema=t.parameters)
+            for t in tools
+        ]
+        contents, config = self._config(
+            messages, temperature, max_tokens,
+            tools=[types.Tool(function_declarations=declarations)],
+            # We run the tools ourselves (after validation), never the SDK.
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+        )
+        try:
+            response = await self._client.aio.models.generate_content(model=model, contents=contents, config=config)
+        except (genai_errors.APIError, *_NETWORK_ERRORS) as exc:
+            raise self._error(exc, model) from exc
+        tokens_in, tokens_out = self._usage(response)
+        text_parts: list[str] = []
+        calls: list[ToolCall] = []
+        candidate = response.candidates[0] if response.candidates else None
+        for part in (candidate.content.parts if candidate and candidate.content else None) or []:
+            if part.function_call is not None and part.function_call.name:
+                calls.append(ToolCall(
+                    id=part.function_call.id or f"call_{uuid.uuid4().hex[:12]}",
+                    name=part.function_call.name,
+                    arguments=dict(part.function_call.args or {}),
+                    signature=base64.b64encode(part.thought_signature).decode() if part.thought_signature else None,
+                ))
+            elif part.text and not part.thought:
+                text_parts.append(part.text)
+        return ToolCompletion(text="".join(text_parts), tool_calls=calls, tokens_in=tokens_in, tokens_out=tokens_out)
 
     async def embed(
         self, model: str, texts: Sequence[str], *, task: EmbedTask, dim: int

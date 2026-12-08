@@ -5,17 +5,31 @@ import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { CompareCard, ReportCard } from "@/components/chat/agent-results";
+import { AgentSteps } from "@/components/chat/agent-steps";
 import { AnswerMarkdown } from "@/components/chat/answer-markdown";
+import { ApprovalCard, type ApprovalState } from "@/components/chat/approval-card";
 import { CitationChip, citationHref, headingTrail } from "@/components/chat/citation-chip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import type { AgentStep, Approval, Artifact, CalendarPayload, EmailPayload } from "@/lib/agent";
 import type { Citation, MessageStatus } from "@/lib/chat";
 import { useI18n } from "@/lib/i18n";
 import { pageLabel } from "@/lib/search";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace";
+
+/** Step 10: what an agent run adds to an answer. */
+export type UiAgent = {
+  runId: string | null;
+  steps: AgentStep[];
+  artifacts: Artifact[];
+  approval: Approval | null;
+  approvalState: ApprovalState | null;
+  llmCalls: number | null;
+};
 
 export type UiMessage = {
   key: string; // local key (server ids arrive with the `meta` event)
@@ -33,6 +47,7 @@ export type UiMessage = {
   feedback: 1 | -1 | null;
   error: string | null;
   question: string | null; // for Retry / Regenerate
+  agent: UiAgent | null; // only for answers from the agent route
 };
 
 type Props = {
@@ -42,6 +57,11 @@ type Props = {
   onFeedback: (message: UiMessage, value: 1 | -1, comment?: string) => void;
   onRetry: (message: UiMessage) => void;
   onRegenerate: (message: UiMessage) => void;
+  /** Agent answers: steps / results not already shown by an earlier message of the same run. */
+  visibleSteps?: AgentStep[];
+  visibleArtifacts?: Artifact[];
+  onApprove?: (message: UiMessage, edited: EmailPayload | CalendarPayload) => Promise<void>;
+  onReject?: (message: UiMessage) => void;
 };
 
 /** The answer as plain text with its sources, for the clipboard. */
@@ -73,14 +93,18 @@ export function ChatMessage(props: Props) {
   return <AssistantMessage {...props} />;
 }
 
-function AssistantMessage({ message: m, canRegenerate, onFeedback, onRetry, onRegenerate }: Props) {
+function AssistantMessage(props: Props) {
+  const { message: m, canRegenerate, onFeedback, onRetry, onRegenerate } = props;
   const { t } = useI18n();
   const { withTeam } = useWorkspace();
   const [showRelated, setShowRelated] = useState(false);
   // While streaming the model's numbers point at `sources`; afterwards at the renumbered `citations`.
   const lookup = m.citations.length > 0 || m.status !== "streaming" ? m.citations : m.sources;
   const byNumber = new Map(lookup.map((c) => [c.n, c]));
-  const waiting = m.status === "streaming" && !m.content;
+  const waiting = m.status === "streaming" && !m.content && !m.agent?.steps.length;
+  const agent = m.agent;
+  const steps = props.visibleSteps ?? agent?.steps ?? [];
+  const artifacts = props.visibleArtifacts ?? agent?.artifacts ?? [];
   const finished = m.status !== "streaming" && m.status !== "error";
 
   async function copy() {
@@ -101,6 +125,8 @@ function AssistantMessage({ message: m, canRegenerate, onFeedback, onRetry, onRe
         </p>
       )}
 
+      {agent && <AgentSteps steps={steps} running={m.status === "streaming"} llmCalls={agent.llmCalls ?? undefined} />}
+
       {m.content && (
         <div className={cn("rounded-2xl rounded-bl-sm border bg-card px-4 py-3", m.status === "not_found" && "border-dashed")}>
           <AnswerMarkdown
@@ -112,6 +138,24 @@ function AssistantMessage({ message: m, canRegenerate, onFeedback, onRetry, onRe
           />
           {m.status === "streaming" && <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-foreground/60 align-middle" />}
         </div>
+      )}
+
+      {artifacts.map((a) =>
+        a.kind === "report" ? (
+          <ReportCard key={`report-${a.report_id}`} report={a} />
+        ) : a.kind === "compare" ? (
+          <CompareCard key={`compare-${a.doc_a.id}-${a.doc_b.id}`} compare={a} />
+        ) : null,
+      )}
+
+      {agent?.approval && agent.approvalState && props.onApprove && props.onReject && (
+        <ApprovalCard
+          key={`${agent.approval.action_id}${agent.approval.final ? "-final" : ""}`}
+          approval={agent.approval}
+          state={agent.approvalState}
+          onApprove={(edited) => props.onApprove!(m, edited)}
+          onReject={() => props.onReject!(m)}
+        />
       )}
 
       {m.status === "error" && (
