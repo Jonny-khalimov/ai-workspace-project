@@ -5,7 +5,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 type Role = Literal["system", "user", "assistant", "tool"]
-type Task = Literal["answer", "fast", "json", "vision", "rerank", "agent"]
+type Task = Literal["answer", "fast", "json", "vision", "rerank", "agent", "guard"]
 type EmbedTask = Literal["document", "query"]
 
 
@@ -91,6 +91,15 @@ class StreamChunk(BaseModel):
     latency_ms: int | None = None
     estimated_cost_usd: float | None = None
     fallback_used: bool = False
+
+
+class ClassifyResult(BaseModel):
+    """A classifier's verdict for one text (Step 11: Prompt Guard)."""
+
+    score: float  # 0-1, e.g. the probability that the text is a prompt injection
+    provider: str
+    model: str
+    latency_ms: int
 
 
 class JSONResult[T: BaseModel](BaseModel):

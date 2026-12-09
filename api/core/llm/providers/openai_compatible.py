@@ -149,6 +149,11 @@ class OpenAICompatibleProvider(LLMProvider):
             tokens_out=usage.completion_tokens if usage else 0,
         )
 
+    async def classify(self, model: str, text: str) -> Completion:
+        # Groq serves Prompt Guard through the chat endpoint: exactly ONE user message, and the
+        # reply's content is the score. No temperature / max_tokens (it is not a chat model).
+        return await self._complete(model, [ChatMessage(role="user", content=text)], {})
+
     async def _complete(self, model: str, messages: Sequence[ChatMessage], params: dict[str, Any]) -> Completion:
         try:
             response = await self._client.chat.completions.create(

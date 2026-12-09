@@ -1,28 +1,182 @@
-"""Per-user request limits for API endpoints (in memory).
+"""Request limits per user (or per IP for public endpoints), stored in Postgres.
 
-A sliding window: at most `limit` requests in any `window_s` seconds. Fine for one local
-process; with several workers or servers this would move to Redis.
+Why Postgres and not memory: an in-memory counter forgets everything on restart and every
+worker process has its own copy (4 workers = 4x the limit). One table + one SQL function
+(`rate_limit_hit`, see the Step 11 migration) is shared by all processes and survives restarts.
+The function inserts-or-increments in ONE statement, so it is atomic without locks in Python.
+
+Fixed windows: "10 per minute" = at most 10 in 12:00:00-12:00:59, then the count restarts.
+Simple to explain and to test; a burst at a window edge can reach 2x for a moment, which is
+fine for these limits.
+
+Usage in a router:
+    @router.post("/chat", dependencies=[Depends(limit("chat_minute", "chat_day"))])
 """
 
+import hashlib
+import logging
 import time
-from collections import deque
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Annotated, Protocol
+from uuid import UUID
+
+from fastapi import Depends, HTTPException, Request, status
+
+from app.config import Settings, get_settings
+from core.auth import CurrentUser, get_current_user
+from core.db import DbPool, service_connection
+from core.security.events import record_security_event
+
+logger = logging.getLogger(__name__)
 
 
-class SlidingWindowLimiter:
-    def __init__(self, limit: int, window_s: float = 60.0, clock: Callable[[], float] = time.monotonic) -> None:
-        self.limit = limit
-        self.window_s = window_s
-        self._clock = clock
-        self._hits: dict[str, deque[float]] = {}
+@dataclass(frozen=True)
+class Limit:
+    bucket: str  # e.g. "chat_minute"; part of the key in the table
+    limit: int  # allowed hits per window
+    window_s: int
 
-    def check(self, key: str) -> float | None:
-        """Count one request for `key`. Returns None if allowed, else seconds until it would be."""
-        now = self._clock()
-        hits = self._hits.setdefault(key, deque())
-        while hits and hits[0] <= now - self.window_s:
-            hits.popleft()
-        if len(hits) >= self.limit:
-            return hits[0] + self.window_s - now
-        hits.append(now)
-        return None
+
+@dataclass(frozen=True)
+class Decision:
+    allowed: bool
+    hits: int  # hits in this window, including this one
+    retry_after_s: int  # seconds until the window ends
+
+
+class RateLimiter(Protocol):
+    async def hit(self, limit: Limit, key: str) -> Decision: ...
+
+
+class PgRateLimiter:
+    """The real limiter: one atomic SQL call per check, with the backend's own role."""
+
+    def __init__(self, pool: DbPool) -> None:
+        self.pool = pool
+
+    async def hit(self, limit: Limit, key: str) -> Decision:
+        async with service_connection(self.pool) as conn:
+            cur = await conn.execute(
+                "select allowed, hits, retry_after_s from public.rate_limit_hit(%s, %s, %s, %s)",
+                (limit.bucket, key, limit.limit, limit.window_s),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return Decision(bool(row["allowed"]), int(row["hits"]), int(row["retry_after_s"]))
+
+
+@dataclass
+class MemoryRateLimiter:
+    """Same fixed-window rules in memory. For offline tests only (no database)."""
+
+    clock: Callable[[], float] = time.time
+    _counts: dict[tuple[str, str, int], int] = field(default_factory=dict)
+
+    async def hit(self, limit: Limit, key: str) -> Decision:
+        now = self.clock()
+        window = int(now // limit.window_s) * limit.window_s
+        slot = (limit.bucket, key, window)
+        self._counts[slot] = self._counts.get(slot, 0) + 1
+        hits = self._counts[slot]
+        return Decision(hits <= limit.limit, hits, max(1, int(window + limit.window_s - now + 0.999)))
+
+
+def configured_limits(s: Settings) -> dict[str, Limit]:
+    """Every named limit, from settings (so .env can change them)."""
+    minute, hour, day = 60, 3600, 86400
+    return {
+        "chat_minute": Limit("chat_minute", s.chat_rate_limit_per_minute, minute),
+        "chat_day": Limit("chat_day", s.chat_rate_limit_per_day, day),
+        "agent_day": Limit("agent_day", s.agent_runs_per_day, day),
+        "upload_hour": Limit("upload_hour", s.upload_rate_limit_per_hour, hour),
+        "search_minute": Limit("search_minute", s.search_rate_limit_per_minute, minute),
+        "invite_create_hour": Limit("invite_create_hour", s.invite_create_rate_limit_per_hour, hour),
+        "invite_accept_hour": Limit("invite_accept_hour", s.invite_accept_rate_limit_per_hour, hour),
+        "invite_lookup_minute": Limit("invite_lookup_minute", s.invite_lookup_rate_limit_per_minute, minute),
+        "privacy_hour": Limit("privacy_hour", s.privacy_rate_limit_per_hour, hour),
+    }
+
+
+def get_rate_limiter(request: Request) -> RateLimiter:
+    """FastAPI dependency: the limiter created at startup (tests can override it)."""
+    limiter: RateLimiter = request.app.state.rate_limiter
+    return limiter
+
+
+def ip_key(request: Request) -> str:
+    """Public endpoints are limited per client IP. Stored hashed: the table holds no raw IPs."""
+    host = request.client.host if request.client else "unknown"
+    return "ip:" + hashlib.sha256(host.encode()).hexdigest()[:32]
+
+
+def too_many(limit: Limit, retry_after_s: int) -> HTTPException:
+    """429 with Retry-After and a code the UI turns into a Korean/English message."""
+    return HTTPException(
+        status.HTTP_429_TOO_MANY_REQUESTS,
+        {
+            "code": "rate_limited",
+            "message": f"Too many requests. Please try again in {retry_after_s} seconds.",
+            "retry_after": retry_after_s,
+            "limit": limit.bucket,
+        },
+        headers={"Retry-After": str(retry_after_s)},
+    )
+
+
+async def enforce(
+    limiter: RateLimiter,
+    limits: list[Limit],
+    key: str,
+    *,
+    pool: DbPool | None = None,
+    user_id: UUID | None = None,
+    org_id: UUID | None = None,
+) -> None:
+    """Count one hit on every limit; raise 429 for the first one that is exceeded.
+
+    The first refused request of a window is a "burst" worth a security event; the rest of the
+    window is not logged again (an attacker hammering us must not flood the events table)."""
+    for limit in limits:
+        decision = await limiter.hit(limit, key)
+        if decision.allowed:
+            continue
+        if decision.hits == limit.limit + 1 and pool is not None:
+            await record_security_event(
+                pool, "rate_limited", user_id=user_id, org_id=org_id, severity="info",
+                details={"limit": limit.bucket, "max": limit.limit, "window_s": limit.window_s},
+            )
+        raise too_many(limit, decision.retry_after_s)
+
+
+def limit(*names: str) -> Callable[..., Awaitable[None]]:
+    """Dependency for logged-in endpoints: the named limits, per user."""
+
+    async def dependency(
+        request: Request,
+        user: Annotated[CurrentUser, Depends(get_current_user)],
+        limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+        settings: Annotated[Settings, Depends(get_settings)],
+    ) -> None:
+        limits = configured_limits(settings)
+        await enforce(
+            limiter, [limits[n] for n in names], f"user:{user.user_id}",
+            pool=getattr(request.app.state, "db_pool", None), user_id=user.user_id,
+        )
+
+    return dependency
+
+
+def limit_by_ip(*names: str) -> Callable[..., Awaitable[None]]:
+    """Dependency for public endpoints: the named limits, per client IP."""
+
+    async def dependency(
+        request: Request,
+        limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
+        settings: Annotated[Settings, Depends(get_settings)],
+    ) -> None:
+        limits = configured_limits(settings)
+        await enforce(limiter, [limits[n] for n in names], ip_key(request),
+                      pool=getattr(request.app.state, "db_pool", None))
+
+    return dependency

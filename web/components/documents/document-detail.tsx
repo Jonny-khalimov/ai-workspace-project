@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { ChunkList } from "@/components/documents/chunk-list";
-import { FileIcon, StatusBadge, isBusy } from "@/components/documents/document-table";
+import { FileIcon, InjectionBadge, StatusBadge, isBusy } from "@/components/documents/document-table";
 import { MarkdownTable } from "@/components/documents/markdown-table";
 import { PageSkeleton } from "@/components/shell/skeletons";
 import {
@@ -36,6 +36,7 @@ import {
   getDocumentText,
   getFileUrl,
   reprocessDocument,
+  scanDocument,
 } from "@/lib/documents";
 import { formatDateTime, useI18n } from "@/lib/i18n";
 import { useWorkspace } from "@/lib/workspace";
@@ -180,6 +181,14 @@ export function DocumentDetail() {
     [t("doc.meta.pages"), doc.page_count ?? "-"],
     [t("doc.meta.chunks"), doc.chunk_count ?? "-"],
     [t("doc.meta.aiIndex"), t("docs.index.progress", { done: doc.embedded_chunks, total: doc.chunk_count ?? 0 })],
+    [
+      t("doc.meta.security"),
+      doc.injection_scan_status !== "done"
+        ? t(`docs.injection.${doc.injection_scan_status}`)
+        : doc.injection_flagged_chunks
+          ? t("docs.injection.flagged", { n: doc.injection_flagged_chunks })
+          : t("docs.injection.clean"),
+    ],
   ];
 
   return (
@@ -190,8 +199,15 @@ export function DocumentDetail() {
         <div className="flex flex-wrap items-start gap-3">
           <FileIcon type={doc.file_type} className="mt-1.5 size-6" />
           <h1 className="min-w-0 flex-1 text-2xl font-semibold break-words">{doc.title}</h1>
+          <InjectionBadge doc={doc} />
           <StatusBadge doc={doc} onRetryIndexing={(d) => run(() => embedDocument(d.id), t("docs.index.started"))} />
         </div>
+        {doc.injection_flagged_chunks > 0 && (
+          <p className="flex items-start gap-1.5 rounded-md bg-amber-500/10 p-2 text-sm text-amber-800 dark:text-amber-300" role="status">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+            {t("docs.injection.flaggedHint")}
+          </p>
+        )}
         <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:grid-cols-4">
           {meta.map(([label, value]) => (
             <div key={label} className="flex gap-2">
@@ -223,6 +239,12 @@ export function DocumentDetail() {
             <Button size="sm" variant="outline" onClick={() => void run(() => embedDocument(doc.id), t("docs.index.started"))}>
               <RotateCw />
               {t("docs.index.retry")}
+            </Button>
+          )}
+          {ready && doc.injection_scan_status === "pending" && (
+            <Button size="sm" variant="outline" onClick={() => void run(() => scanDocument(doc.id), t("docs.injection.rescanStarted"))}>
+              <RotateCw />
+              {t("docs.injection.rescan")}
             </Button>
           )}
           <Button size="sm" variant="outline" onClick={() => void download()}>

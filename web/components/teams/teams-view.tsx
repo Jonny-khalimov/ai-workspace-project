@@ -17,6 +17,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
+import { DeleteOrganizationDialog } from "@/components/privacy/delete-dialogs";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -133,6 +134,7 @@ export function TeamsView() {
           <TeamsCard teams={data.teams} act={act} />
           <MembersCard members={data.members} teams={data.teams} myId={me.userId} act={act} />
           <InvitesCard invites={data.invites} teams={data.teams} act={act} reload={load} failText={failText} />
+          <DangerZone orgName={me.orgName} />
         </>
       )}
     </div>
@@ -493,5 +495,23 @@ function InvitesCard({
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/** Step 11: delete the whole organization (PIPA). Two confirmations in the dialog. */
+function DangerZone({ orgName }: { orgName: string }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="flex flex-col gap-3 rounded-xl border border-destructive/40 p-4">
+      <h2 className="font-semibold text-destructive">{t("privacy.dangerZone")}</h2>
+      <p className="text-sm text-muted-foreground">{t("privacy.deleteOrgHint")}</p>
+      <div>
+        <Button variant="destructive" size="sm" onClick={() => setOpen(true)}>
+          {t("privacy.deleteOrg")}
+        </Button>
+      </div>
+      <DeleteOrganizationDialog open={open} onOpenChange={setOpen} orgName={orgName} />
+    </section>
   );
 }

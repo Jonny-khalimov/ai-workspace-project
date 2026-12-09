@@ -130,6 +130,8 @@ class SearchResult(BaseModel):
     content: str
     matched_terms: list[str]  # query terms found in this chunk (for highlighting)
     scores: SearchScores
+    injection_flagged: bool = False  # Step 11: shown with a ⚠️ and wrapped with a warning in prompts
+    injection_scanned: bool = True
 
 
 class SearchModels(BaseModel):
@@ -179,7 +181,9 @@ class QueryUnderstanding:
 
 _COLUMNS = """
     c.id, c.document_id, d.title, c.heading_path, c.chunk_index, c.chunk_type, c.content,
-    c.page_start, c.page_end, c.content_morphs
+    c.page_start, c.page_end, c.content_morphs,
+    coalesce((c.metadata->>'injection_flagged')::boolean, false) as injection_flagged,
+    coalesce(c.metadata->>'injection_scan', 'pending') = 'done' as injection_scanned
 """
 
 
@@ -307,6 +311,8 @@ def _result(c: Candidate, terms: Sequence[str]) -> SearchResult:
         chunk_index=c.chunk_index,
         content=c.content,
         matched_terms=matched_terms(terms, c),
+        injection_flagged=c.injection_flagged,
+        injection_scanned=c.injection_scanned,
         scores=SearchScores(
             keyword_rank=c.keyword_rank,
             keyword_score=c.keyword_score,

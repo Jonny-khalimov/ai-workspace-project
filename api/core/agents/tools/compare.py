@@ -235,6 +235,8 @@ def register_sources(ctx: ToolContext, changes: list[Change], titles: tuple[str,
 
 async def run_compare(ctx: ToolContext, args: CompareArgs) -> ToolOutput:
     doc_a, doc_b = ctx.document(args.document_id_a), ctx.document(args.document_id_b)
+    ctx.note_document(doc_a)
+    ctx.note_document(doc_b)
     if doc_a.id == doc_b.id:
         raise ToolError("같은 문서를 두 번 선택했습니다. 서로 다른 두 문서의 id를 주세요.")
     old = extract_articles(await load_chunks(ctx, doc_a.id))

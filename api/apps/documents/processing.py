@@ -1,5 +1,5 @@
-"""Background processing: download -> parse -> save parsed JSON -> chunk -> save chunks ->
-index keywords -> READY -> embed.
+"""Background processing: download -> parse (isolated process) -> save parsed JSON -> chunk ->
+save chunks -> index keywords -> READY -> embed + injection scan (in parallel).
 
 The document is `ready` as soon as chunks and keywords are saved: keyword search works
 from that moment. Embedding runs afterwards and only updates embedding_status /
@@ -17,22 +17,26 @@ not change keep their old vector (embedding cache), so only new/changed chunks a
 
 import asyncio
 import logging
+from dataclasses import dataclass, field
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
 from app.config import Settings
 from apps.documents.embedding import embed_document
+from apps.documents.injection_scan import scan_document
 from apps.documents.schemas import ProcessingStage
 from core.auth import CurrentUser
 from core.db import DbPool, user_connection
 from core.ingestion.chunking import Chunk, ChunkSettings, build_embedding_text, chunk_document
 from core.ingestion.errors import ChunkingError, IngestionError
 from core.ingestion.models import FILE_TYPES, FileType, ParsedDocument
-from core.ingestion.registry import parse_document
+from core.ingestion.registry import parse_isolated
+from core.ingestion.safety import ParseLimits
 from core.llm.gateway import LLMGateway
 from core.retrieval.embedding import CachedEmbedding, match_cached
 from core.retrieval.korean import to_content_morphs
+from core.security.guard import GuardConfig
 from core.storage import StorageClient, StorageError
 
 logger = logging.getLogger(__name__)
@@ -54,15 +58,41 @@ def chunk_settings(settings: Settings) -> ChunkSettings:
     )
 
 
+def guard_config(settings: Settings) -> GuardConfig:
+    return GuardConfig(
+        threshold=settings.injection_threshold,
+        window_tokens=settings.injection_window_tokens,
+        concurrency=settings.injection_scan_concurrency,
+        max_wait_s=settings.injection_scan_max_wait_s,
+    )
+
+
+@dataclass(frozen=True)
+class ProcessingOptions:
+    chunking: ChunkSettings = field(default_factory=ChunkSettings)
+    limits: ParseLimits = field(default_factory=ParseLimits)
+    guard: GuardConfig = field(default_factory=GuardConfig)
+    guard_enabled: bool = True
+    parse_workers: int = 2
+
+    @classmethod
+    def from_settings(cls, s: Settings) -> "ProcessingOptions":
+        return cls(
+            chunking=chunk_settings(s), limits=ParseLimits.from_settings(s), guard=guard_config(s),
+            guard_enabled=s.injection_guard_enabled, parse_workers=s.parse_max_workers,
+        )
+
+
 async def process_document(
     document_id: UUID,
     user: CurrentUser,
     pool: DbPool,
     storage: StorageClient,
     gateway: LLMGateway,
-    chunking: ChunkSettings | None = None,
+    options: ProcessingOptions | None = None,
 ) -> None:
     """Runs AS THE USER (their DB claims + their Storage token), so RLS still applies."""
+    options = options or ProcessingOptions()
     async with user_connection(pool, user.claims) as conn:
         cur = await conn.execute(
             "select org_id, team_id, file_path, file_type, title from public.documents where id = %s",
@@ -81,8 +111,9 @@ async def process_document(
         data = await storage.download(file_path, access_token=user.access_token)
 
         await _set_stage(pool, user, document_id, "parsing")
-        # Parsing and chunking are CPU work: run them in a thread so the server stays responsive.
-        parsed = await asyncio.to_thread(parse_document, data, file_type, row["title"])
+        # Step 11: safety limits + parsing in a SEPARATE PROCESS with a timeout and a memory cap,
+        # so a malicious or broken file can't hang or crash the API.
+        parsed = await parse_isolated(data, file_type, row["title"], options.limits, options.parse_workers)
 
         await _set_stage(pool, user, document_id, "saving")
         await storage.upload(
@@ -94,7 +125,8 @@ async def process_document(
         )
 
         await _set_stage(pool, user, document_id, "chunking")
-        chunks = await asyncio.to_thread(_chunk, parsed, chunking or ChunkSettings())
+        # Chunking is CPU work in our own code: a thread keeps the server responsive.
+        chunks = await asyncio.to_thread(_chunk, parsed, options.chunking)
 
         await _set_stage(pool, user, document_id, "saving_chunks")
         model = gateway.embedding.model if gateway.embedding else ""
@@ -122,9 +154,13 @@ async def process_document(
         await _fail(pool, user, document_id, GENERIC_ERROR)
         return
 
-    # The document is ready (keyword search works). Now the slow part, which may be
-    # stopped by the free quota; it only updates embedding_status / embedded_chunks.
-    await embed_document(document_id, lambda: user_connection(pool, user.claims), gateway)
+    # The document is ready (keyword search works). Now the slow parts, which may be stopped
+    # by free quotas: embedding (Gemini) and the injection scan (Groq), side by side.
+    connect = lambda: user_connection(pool, user.claims)  # noqa: E731
+    jobs = [embed_document(document_id, connect, gateway)]
+    if options.guard_enabled:
+        jobs.append(scan_document(document_id, connect, gateway, options.guard, pool))
+    await asyncio.gather(*jobs)
 
 
 def _chunk(parsed: ParsedDocument, settings: ChunkSettings) -> list[Chunk]:
@@ -223,7 +259,8 @@ async def _save_keywords_and_finish(
             update public.documents
             set status = 'ready', processing_stage = null, error_message = null,
                 parsed_path = %s, page_count = %s, chunk_count = %s,
-                embedding_status = %s, embedded_chunks = %s, embedding_error = null, updated_at = now()
+                embedding_status = %s, embedded_chunks = %s, embedding_error = null,
+                injection_scan_status = 'pending', injection_flagged_chunks = 0, updated_at = now()
             where id = %s
             """,
             (parsed_path, parsed.page_count, len(chunks), "embedding" if to_embed else "done", reused, document_id),

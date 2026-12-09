@@ -33,6 +33,7 @@ from core.llm.errors import (
     AllModelsFailedError,
     AllProvidersBusyError,
     AuthError,
+    ClassifierOutputError,
     EmbeddingError,
     JSONOutputError,
     LLMConfigError,
@@ -49,6 +50,7 @@ from core.llm.providers.gemini import GeminiProvider
 from core.llm.providers.openai_compatible import OpenAICompatibleProvider
 from core.llm.types import (
     ChatMessage,
+    ClassifyResult,
     Completion,
     EmbeddingResult,
     EmbedTask,
@@ -181,9 +183,14 @@ class LLMGateway:
         if embedding is None:
             raise LLMConfigError("Embeddings need GEMINI_API_KEY (there is no embedding fallback).")
 
+        # Step 11: the prompt-injection guard (a classifier) runs on Groq when its key is set.
+        guard = {GROQ: settings.groq_guard_model} if GROQ in providers and settings.groq_guard_model else {}
+        if settings.groq_guard_model and not guard:
+            logger.warning("llm_guard_disabled (needs GROQ_API_KEY): documents will stay 'scan pending'")
+
         return cls(
             providers=providers,
-            chains=build_chains(models),
+            chains=build_chains(models, guard),
             embedding=embedding,
             embedding_dim=settings.embedding_dim,
             policy=GatewayPolicy(
@@ -296,6 +303,30 @@ class LLMGateway:
         )
         calls = completions[-1].tool_calls if completions else []
         return ToolResponse(**response.model_dump(), tool_calls=list(calls))
+
+    async def classify(self, text: str, *, task: Task = "guard", max_wait_s: float | None = None) -> ClassifyResult:
+        """Score ONE text with the task's classifier (Step 11: Prompt Guard -> injection probability).
+
+        Same chain logic as every call (limits, retries, cooldown, tracing; the text itself is
+        never logged or traced). `max_wait_s`: how long to wait for our own per-minute limits
+        before giving up (a background scan can wait; a request should not).
+        """
+        if not self.chains.get(task):
+            raise AllModelsFailedError(task, ["no classifier model is configured for this task"])
+
+        def call(ref: ModelRef) -> Awaitable[Completion]:
+            return self.providers[ref.provider].classify(ref.model, text)
+
+        messages = [ChatMessage(role="user", content=text)]
+        response = await self._complete(messages, task, "classify", call, None, json_mode=False, max_wait_s=max_wait_s)
+        try:
+            score = float(response.text.strip())
+        except ValueError as err:
+            raise ClassifierOutputError(f"{response.model} returned a non-numeric score") from err
+        return ClassifyResult(
+            score=min(1.0, max(0.0, score)), provider=response.provider, model=response.model,
+            latency_ms=response.latency_ms,
+        )
 
     async def stream(
         self,
@@ -512,6 +543,7 @@ class LLMGateway:
         deadline: float | None = None,
         tools: bool = False,
         extra_prompt_chars: int = 0,
+        max_wait_s: float | None = None,
     ) -> LLMResponse:
         needs = self._needs(messages, task, max_tokens, json_mode=json_mode, tools=tools,
                             extra_prompt_chars=extra_prompt_chars)
@@ -520,8 +552,10 @@ class LLMGateway:
         started = self._clock()
         if deadline is None:
             deadline = started + self.policy.request_deadline_s
+            if max_wait_s is not None:  # a background job may wait for the next minute's budget
+                deadline = max(deadline, started + max_wait_s + self.policy.timeout_s)
         try:
-            completion, ref = await self._run_chain(task, needs, call, trace, deadline)
+            completion, ref = await self._run_chain(task, needs, call, trace, deadline, max_wait_s=max_wait_s)
         except LLMError as err:
             self._finish(trace, span, started, error=err)
             raise
@@ -596,6 +630,7 @@ class LLMGateway:
         deadline: float,
         *,
         timeout_s: float | None = None,
+        max_wait_s: float | None = None,
     ) -> tuple[R, ModelRef]:
         """Try each model of the chain in order; return the first success.
 
@@ -613,7 +648,7 @@ class LLMGateway:
             try:
                 result = await self._call_model(
                     ref, partial(call, ref), trace,
-                    deadline=deadline, timeout_s=timeout_s, tokens=needs.prompt_tokens,
+                    deadline=deadline, timeout_s=timeout_s, tokens=needs.prompt_tokens, max_wait_s=max_wait_s,
                 )
             except (ProviderError, LocalLimitError, NotSupported) as err:
                 if isinstance(err, AuthError):

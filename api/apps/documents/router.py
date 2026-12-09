@@ -5,13 +5,14 @@ import logging
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from psycopg import errors as pg_errors
 
 from app.config import Settings, get_settings
 from apps.documents.embedding import embed_document
 from apps.documents.files import display_title, normalize_filename, safe_storage_name, sha256_hex, storage_folder
-from apps.documents.processing import chunk_settings, process_document
+from apps.documents.injection_scan import scan_document
+from apps.documents.processing import ProcessingOptions, guard_config, process_document
 from apps.documents.schemas import (
     DOCUMENT_COLUMNS,
     DOCUMENT_FROM,
@@ -27,9 +28,11 @@ from apps.documents.suggestions import suggest_questions
 from core.auth import CurrentUser, get_current_user
 from core.db import DbConnection, DbPool, get_pool, user_connection
 from core.ingestion.detect import check_file
-from core.ingestion.errors import UnsupportedFileError
+from core.ingestion.errors import IngestionError, UnsupportedFileError
+from core.ingestion.safety import ZIP_TYPES, ParseLimits, check_zip
 from core.ingestion.models import MIME_TYPES, ParsedDocument
 from core.llm.gateway import LLMGateway, get_llm_gateway
+from core.ratelimit import limit
 from core.storage import StorageClient, StorageError, StorageNotFoundError, get_storage
 
 logger = logging.getLogger(__name__)
@@ -70,8 +73,9 @@ async def _read_limited(file: UploadFile, max_bytes: int) -> bytes:
     return b"".join(chunks)
 
 
-@router.post("", status_code=status.HTTP_202_ACCEPTED)
+@router.post("", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(limit("upload_hour"))])
 async def upload_document(
+    request: Request,
     background: BackgroundTasks,
     user: User,
     pool: Pool,
@@ -81,6 +85,14 @@ async def upload_document(
     file: Annotated[UploadFile, File()],
     team_id: Annotated[UUID, Form()],
 ) -> DocumentOut:
+    # 0. One file per request (a form with several "file" fields is refused, not silently cut).
+    form = await request.form()
+    if len(form.getlist("file")) > settings.max_files_per_upload:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"Upload at most {settings.max_files_per_upload} file(s) per request.",
+        )
+
     # 1. The user must be a member of the team (this also gives us the org id).
     async with user_connection(pool, user.claims) as conn:
         cur = await conn.execute(
@@ -103,8 +115,14 @@ async def upload_document(
     filename = normalize_filename(file.filename or "")
     try:
         file_type = check_file(data, filename)
+        if file_type in ZIP_TYPES:
+            # Zip-bomb limits on the table of contents only: refused BEFORE anything is stored.
+            # (PDF limits and everything else are checked in the isolated parser process.)
+            check_zip(data, ParseLimits.from_settings(settings))
     except UnsupportedFileError as exc:
         raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, exc.user_message) from exc
+    except IngestionError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.user_message) from exc
     checksum = sha256_hex(data)
 
     # 3. Duplicate? Same bytes already in this team -> 409 with the existing id.
@@ -154,7 +172,9 @@ async def upload_document(
             (document_id,),
         )
         document = await _get_document(conn, document_id)
-    background.add_task(process_document, document_id, user, pool, storage, gateway, chunk_settings(settings))
+    background.add_task(
+        process_document, document_id, user, pool, storage, gateway, ProcessingOptions.from_settings(settings)
+    )
     return document
 
 
@@ -403,7 +423,41 @@ async def reprocess_document(
         if await cur.fetchone() is None:
             raise HTTPException(status.HTTP_409_CONFLICT, "AI indexing is running. Try again when it has finished.")
         document = await _get_document(conn, document_id)
-    background.add_task(process_document, document_id, user, pool, storage, gateway, chunk_settings(settings))
+    background.add_task(
+        process_document, document_id, user, pool, storage, gateway, ProcessingOptions.from_settings(settings)
+    )
+    return document
+
+
+@router.post("/{document_id}/scan", status_code=status.HTTP_202_ACCEPTED)
+async def rescan_document(
+    document_id: UUID,
+    background: BackgroundTasks,
+    user: User,
+    pool: Pool,
+    gateway: Gateway,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> DocumentOut:
+    """Scan the chunks that are still "pending" (e.g. the guard model was unavailable at upload)."""
+    async with user_connection(pool, user.claims) as conn:
+        document = await _get_document(conn, document_id)
+        if document.status != "ready":
+            raise HTTPException(status.HTTP_409_CONFLICT, f"The document is not ready (status: {document.status}).")
+        cur = await conn.execute(
+            """
+            update public.documents set injection_scan_status = 'scanning'
+            where id = %s and (injection_scan_status <> 'scanning' or updated_at < now() - make_interval(mins => %s))
+            returning id
+            """,
+            (document_id, EMBEDDING_STALE_MINUTES),
+        )
+        if await cur.fetchone() is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "A scan is already running for this document.")
+        document = await _get_document(conn, document_id)
+    background.add_task(
+        scan_document, document_id, lambda: user_connection(pool, user.claims), gateway, guard_config(settings), pool,
+        only_pending=True,
+    )
     return document
 
 

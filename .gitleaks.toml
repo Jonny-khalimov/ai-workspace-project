@@ -1,0 +1,23 @@
+# gitleaks: secret scanning (Step 11). Uses all default rules, plus a few path exclusions.
+#
+#   gitleaks git .   -> every commit in the history
+#   gitleaks dir .   -> the files on disk (also git-ignored ones)
+#   pre-commit       -> only what you are about to commit (see .pre-commit-config.yaml)
+#
+# We do NOT allowlist .env / .env.local: they hold real local keys, are git-ignored, and a
+# `gitleaks dir .` run SHOULD list them, so you notice if one is ever about to be committed.
+
+title = "ai-workspace gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Generated files and local tool state (never committed)"
+paths = [
+  '''(^|/)node_modules/''',
+  '''(^|/)\.next/''',
+  '''(^|/)\.venv/''',
+  '''(^|/)supabase/\.temp/''',
+  '''(^|/)__pycache__/''',
+]

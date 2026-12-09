@@ -2,15 +2,18 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.config import get_settings
 from app.dev_llm import router as dev_llm_router
+from app.health import router as health_router
 from app.invites import router as invites_router
 from app.me import router as me_router
+from app.middleware import RequestContextMiddleware
+from app.privacy import router as privacy_router
 from app.teams import router as teams_router
 from apps.documents.agent import router as agent_router
 from apps.documents.chat import router as chat_router
@@ -20,11 +23,13 @@ from core.agents.service import open_checkpointer
 from core.db import create_pool
 from core.email import create_email_sender
 from core.llm.gateway import LLMGateway
+from core.observability.request_context import setup_logging
+from core.ratelimit import PgRateLimiter
 from core.retrieval.korean import get_analyzer
 from core.storage import StorageClient
 
-settings = get_settings()
-logging.basicConfig(level=logging.INFO)
+settings = get_settings()  # ENVIRONMENT=production + unsafe config -> startup fails right here
+setup_logging(logging.DEBUG if settings.debug else logging.INFO)
 # HTTP client libraries log every request URL at INFO; keep them quiet.
 for noisy in ("httpx", "httpx2", "google_genai", "openai"):
     logging.getLogger(noisy).setLevel(logging.WARNING)
@@ -33,6 +38,7 @@ for noisy in ("httpx", "httpx2", "google_genai", "openai"):
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Create shared resources on startup, close them on shutdown."""
+    setup_logging(logging.DEBUG if settings.debug else logging.INFO)  # uvicorn configured its loggers by now
     # Built first: a broken LLM config (e.g. empty task chain) fails startup with a clear error.
     llm_gateway = LLMGateway.from_settings(settings)
     # Load Kiwi + the user dictionary once now (~1 s), not during the first upload or search.
@@ -41,6 +47,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await pool.open(wait=True, timeout=10)  # fail fast if the DB is down
     app.state.db_pool = pool
     app.state.llm_gateway = llm_gateway  # one shared instance; see get_llm_gateway
+    app.state.rate_limiter = PgRateLimiter(pool)  # Step 11: shared by every process
     app.state.storage = StorageClient(
         settings.supabase_url, settings.supabase_publishable_key, settings.documents_bucket
     )
@@ -57,18 +64,38 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await app.state.storage.aclose()
 
 
-app = FastAPI(title=settings.app_name, lifespan=lifespan)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["Content-Disposition"],  # file downloads read the (Korean) file name
+# Production: no interactive docs and no OpenAPI schema (a map of every endpoint for attackers).
+docs_enabled = not settings.is_production
+app = FastAPI(
+    title=settings.app_name,
+    lifespan=lifespan,
+    docs_url="/docs" if docs_enabled else None,
+    redoc_url="/redoc" if docs_enabled else None,
+    openapi_url="/openapi.json" if docs_enabled else None,
 )
 
+# Middleware: the LAST one added runs FIRST. Order of a request:
+#   TrustedHost (wrong Host header -> 400) -> CORS -> RequestContext (request id, body limit,
+#   security headers, friendly 500) -> the route.
+app.add_middleware(
+    RequestContextMiddleware,
+    max_body_bytes=settings.max_request_body_kb * 1024,
+    upload_max_bytes=settings.max_upload_mb * 1024 * 1024 + 64 * 1024,  # + room for the form fields
+    production=settings.is_production,
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,  # exact origins from settings; never "*" (checked in production)
+    allow_credentials=False,  # we use Bearer tokens in a header, never cookies, for the API
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+    expose_headers=["Content-Disposition", "Retry-After", "X-Request-ID"],  # file names, 429 waits, error ids
+)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
+
+app.include_router(health_router)
 app.include_router(me_router)
+app.include_router(privacy_router)
 app.include_router(documents_router)
 app.include_router(search_router)
 app.include_router(chat_router)
@@ -77,13 +104,3 @@ app.include_router(teams_router)
 app.include_router(invites_router)
 if settings.environment == "local":
     app.include_router(dev_llm_router)  # developer tools, never mounted outside local
-
-
-@app.get("/health")
-def health() -> dict[str, str]:
-    return {
-        "status": "ok",
-        "service": settings.app_name,
-        "environment": settings.environment,
-        "time": datetime.now(UTC).isoformat(),
-    }

@@ -13,13 +13,11 @@ answer with status "stopped".
 """
 
 import logging
-import math
 from datetime import timedelta
-from functools import lru_cache
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -35,8 +33,9 @@ from core.agents.router import classify
 from core.agents.service import AgentService
 from core.rag.service import AnswerConfig, AnswerService
 from core.rag.store import ConversationNotFoundError, ConversationOut, MessageOut, PgChatStore
-from core.ratelimit import SlidingWindowLimiter
+from core.ratelimit import RateLimiter, configured_limits, enforce, get_rate_limiter, limit
 from core.retrieval.search import HybridSearcher
+from core.security.events import PgSecurityEvents
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["chat"])
@@ -46,7 +45,7 @@ Pool = Annotated[DbPool, Depends(get_pool)]
 
 
 class ChatRequest(BaseModel):
-    message: str = Field(min_length=1, max_length=2000)
+    message: str = Field(min_length=1, max_length=get_settings().chat_message_max_chars)
     conversation_id: UUID | None = None
     team_id: UUID | None = None  # omitted = all of the user's teams
     # "Ask about this document": search only these documents (their teams become the scope).
@@ -62,11 +61,6 @@ class RenameRequest(BaseModel):
 class FeedbackRequest(BaseModel):
     value: Literal[1, -1]
     comment: str | None = Field(default=None, max_length=1000)
-
-
-@lru_cache
-def get_chat_limiter() -> SlidingWindowLimiter:
-    return SlidingWindowLimiter(get_settings().chat_rate_limit_per_minute, window_s=60.0)
 
 
 def get_store(pool: Pool) -> PgChatStore:
@@ -88,17 +82,9 @@ def get_answer_service(
         if settings.semantic_cache_enabled
         else None
     )
-    return AnswerService(gateway, searcher, PgChatStore(pool), cache, AnswerConfig.from_settings(settings))
-
-
-def rate_limit(user: User, limiter: Annotated[SlidingWindowLimiter, Depends(get_chat_limiter)]) -> None:
-    retry_after = limiter.check(str(user.user_id))
-    if retry_after is not None:
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            "Too many questions. Please wait a moment.",
-            headers={"Retry-After": str(math.ceil(retry_after))},
-        )
+    return AnswerService(
+        gateway, searcher, PgChatStore(pool), cache, AnswerConfig.from_settings(settings), PgSecurityEvents(pool)
+    )
 
 
 async def my_team_ids(pool: DbPool, user: CurrentUser) -> list[UUID]:
@@ -120,8 +106,9 @@ async def document_teams(pool: DbPool, user: CurrentUser, document_ids: list[UUI
     return sorted({r["team_id"] for r in rows}, key=str)
 
 
-@router.post("/chat", dependencies=[Depends(rate_limit)])
+@router.post("/chat", dependencies=[Depends(limit("chat_minute", "chat_day"))])
 async def chat(
+    request: Request,
     body: ChatRequest,
     user: User,
     pool: Pool,
@@ -129,6 +116,7 @@ async def chat(
     agent: Annotated[AgentService, Depends(get_agent_service)],
     gateway: Annotated[LLMGateway, Depends(get_llm_gateway)],
     settings: Annotated[Settings, Depends(get_settings)],
+    limiter: Annotated[RateLimiter, Depends(get_rate_limiter)],
 ) -> StreamingResponse:
     my_teams = await my_team_ids(pool, user)
     if not my_teams:
@@ -146,6 +134,9 @@ async def chat(
     decision = await classify(message, gateway, timeout_s=settings.router_llm_timeout_s)
     logger.info("chat_route route=%s source=%s reason=%s", decision.route, decision.source, decision.reason)
     if decision.route == "agent":
+        # Agent runs are expensive (several LLM calls each): their own daily limit.
+        await enforce(limiter, [configured_limits(settings)["agent_day"]], f"user:{user.user_id}",
+                      pool=request.app.state.db_pool, user_id=user.user_id)
         try:
             if body.regenerate and body.conversation_id is not None:
                 await agent.chat_store.delete_last_turn(user.claims, body.conversation_id)
@@ -175,16 +166,24 @@ async def chat(
 
 
 @router.get("/conversations")
-async def list_conversations(user: User, store: Annotated[PgChatStore, Depends(get_store)]) -> list[ConversationOut]:
-    return await store.list_conversations(user.claims)
+async def list_conversations(
+    user: User,
+    store: Annotated[PgChatStore, Depends(get_store)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    limit_: Annotated[int, Query(alias="limit", ge=1)] = 100,
+) -> list[ConversationOut]:
+    return await store.list_conversations(user.claims, min(limit_, settings.conversations_page_size_max))
 
 
 @router.get("/conversations/{conversation_id}/messages")
 async def list_messages(
-    conversation_id: UUID, user: User, store: Annotated[PgChatStore, Depends(get_store)]
+    conversation_id: UUID,
+    user: User,
+    store: Annotated[PgChatStore, Depends(get_store)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> list[MessageOut]:
     try:
-        return await store.list_messages(user.claims, conversation_id)
+        return await store.list_messages(user.claims, conversation_id, settings.messages_page_size_max)
     except ConversationNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found.") from exc
 

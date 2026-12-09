@@ -26,10 +26,14 @@ def resolve_documents(ctx: ToolContext, document_ids: list[UUID]) -> list[UUID] 
 
 
 def numbered_sources(ctx: ToolContext, response: SearchResponse, top_k: int) -> list[PromptSource]:
-    """Search results as sources numbered after the ones the run already has."""
+    """Search results as sources numbered after the ones the run already has. Every result the
+    model will read is noted for the run's injection risk (Step 11)."""
+    results = response.results[:top_k]
+    for r in results:
+        ctx.note_chunk(r.chunk_id, r.document_title, flagged=r.injection_flagged, unscanned=not r.injection_scanned)
     return [
         replace(source_from_result(ctx.source_offset + i, r), n=ctx.source_offset + i)
-        for i, r in enumerate(response.results[:top_k], start=1)
+        for i, r in enumerate(results, start=1)
     ]
 
 

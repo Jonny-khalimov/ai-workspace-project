@@ -64,10 +64,14 @@ class LLMProvider(ABC):
         """Let the model answer with text OR ask for tool calls (normalized ToolCall list)."""
         raise NotSupported(f"{self.name} does not support tool calling")
 
+    async def classify(self, model: str, text: str) -> Completion:
+        """Run a classifier model on ONE text; `Completion.text` is its raw output (a score)."""
+        raise NotSupported(f"{self.name} does not support classification")
+
     async def embed(
         self, model: str, texts: Sequence[str], *, task: EmbedTask, dim: int
     ) -> list[list[float]]:
         raise NotSupported(f"{self.name} does not support embeddings")
 
-    async def aclose(self) -> None:
+    async def aclose(self) -> None:  # noqa: B027  (optional hook: most providers have nothing to close)
         """Close network clients on shutdown."""

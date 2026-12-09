@@ -18,9 +18,7 @@ from core.ingestion.base import BlockBuilder
 from core.ingestion.cleanup import clean_inline, looks_like_heading, looks_like_list_item, markdown_table
 from core.ingestion.errors import ParseError
 from core.ingestion.models import FileType, ParsedDocument
-
-# Safe XML parsing: no external entities, no network (protects against XXE attacks).
-_XML = etree.XMLParser(resolve_entities=False, no_network=True, remove_comments=True)
+from core.ingestion.xml_safety import SAFE_XML_PARSER as _XML
 HEADING_STYLE_PREFIXES = ("개요", "제목", "heading", "title", "outline")
 SKIPPED = {"header", "footer"}  # page headers/footers
 

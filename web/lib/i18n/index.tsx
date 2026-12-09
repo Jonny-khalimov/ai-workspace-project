@@ -43,7 +43,8 @@ export function translate(locale: Locale, key: MessageKey, params?: Params): str
 
 const listeners = new Set<() => void>();
 
-function readLocale(): Locale {
+/** The saved locale, readable outside React (e.g. to translate API errors). */
+export function readLocale(): Locale {
   try {
     return localStorage.getItem(STORAGE_KEY) === "en" ? "en" : "ko";
   } catch {

@@ -35,12 +35,16 @@ export type CalendarPayload = {
   send_invite: boolean;
 };
 
+/** Step 11: the run read text the injection scanner flagged (or could not scan yet). */
+export type ActionRisk = { flagged_sources: number; unscanned_sources: number; documents: string[] };
+
 export type Approval = {
   action_id: string;
   type: "send_email" | "create_calendar_event";
   payload: EmailPayload | CalendarPayload;
   expires_at: string;
   run_id: string;
+  risk?: ActionRisk | null;
   final?: boolean; // UI only: payload is the decided (maybe edited) one from the server
 };
 
@@ -98,6 +102,7 @@ export type ActionOut = {
   executed_at: string | null;
   result: Record<string, unknown> | null;
   error: string | null;
+  risk: ActionRisk | null;
 };
 
 export type Recipient = { user_id: string; full_name: string | null; email: string; is_me: boolean };
@@ -108,14 +113,21 @@ export const getAction = (id: string) => api<ActionOut>(`/agent/actions/${id}`);
 export const listRecipients = () => api<Recipient[]>("/agent/recipients");
 export const getAgentSettings = () => api<AgentSettings>("/agent/settings");
 
-/** Approve (maybe with edits): the server validates again, then streams the rest of the run. */
+/** Approve (maybe with edits): the server validates again, then streams the rest of the run.
+ * `acknowledgeRisk`: the user saw the injection warning; the server refuses a risky action without it. */
 export function approveAction(
   id: string,
   editedPayload: EmailPayload | CalendarPayload | null,
   onEvent: (e: ChatEvent) => void,
   signal: AbortSignal,
+  acknowledgeRisk = false,
 ): Promise<void> {
-  return streamEvents(`/agent/actions/${id}/approve`, { edited_payload: editedPayload }, onEvent, signal);
+  return streamEvents(
+    `/agent/actions/${id}/approve`,
+    { edited_payload: editedPayload, acknowledge_risk: acknowledgeRisk },
+    onEvent,
+    signal,
+  );
 }
 
 export function rejectAction(id: string, onEvent: (e: ChatEvent) => void, signal: AbortSignal): Promise<void> {

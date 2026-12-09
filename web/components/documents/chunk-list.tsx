@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, Repeat2, Search } from "lucide-react";
+import { ChevronRight, Repeat2, Search, TriangleAlert } from "lucide-react";
 import { type Ref, useEffect, useRef, useState } from "react";
 
 import { MarkdownTable } from "@/components/documents/markdown-table";
@@ -90,6 +90,16 @@ function ChunkCard({ chunk, showTerms, focused, ref }: ChunkCardProps) {
         <span className="font-mono font-semibold">#{chunk.chunk_index}</span>
         <Badge variant={chunk.chunk_type === "table" ? "default" : "secondary"}>{chunk.chunk_type}</Badge>
         {pages && <Badge variant="outline">{pages}</Badge>}
+        {chunk.injection_flagged && (
+          <Badge
+            variant="outline"
+            className="gap-1 border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+            title={t("docs.injection.flaggedHint")}
+          >
+            <TriangleAlert className="size-3" />
+            {t("docs.injection.chunk", { score: (chunk.injection_score ?? 1).toFixed(2) })}
+          </Badge>
+        )}
         <span className="ml-auto tabular-nums text-muted-foreground">
           {chunk.char_count} chars · ~{chunk.token_estimate} tokens
         </span>

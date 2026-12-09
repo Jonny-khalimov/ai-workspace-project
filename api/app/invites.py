@@ -15,22 +15,21 @@ POST   /invites/accept   join           (logged in)
 """
 
 import hashlib
-import math
 import secrets
 from datetime import datetime, timedelta
-from functools import lru_cache
 from typing import Annotated, Literal
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field
 
 from app.config import Settings, get_settings
 from app.db_errors import raise_db_error
 from core.auth import CurrentUser, get_current_user
 from core.db import DbPool, anon_connection, get_pool, user_connection
-from core.ratelimit import SlidingWindowLimiter
+from core.ratelimit import limit, limit_by_ip
+from core.security.events import record_security_event
 
 router = APIRouter(prefix="/invites", tags=["invites"])
 
@@ -102,19 +101,6 @@ INVITE_SELECT = """
 """
 
 
-@lru_cache
-def get_lookup_limiter() -> SlidingWindowLimiter:
-    return SlidingWindowLimiter(get_settings().invite_lookup_rate_limit_per_minute, window_s=60.0)
-
-
-def lookup_rate_limit(request: Request, limiter: Annotated[SlidingWindowLimiter, Depends(get_lookup_limiter)]) -> None:
-    retry_after = limiter.check(request.client.host if request.client else "unknown")
-    if retry_after is not None:
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS, "Too many requests.", headers={"Retry-After": str(math.ceil(retry_after))}
-        )
-
-
 @router.get("")
 async def list_invites(user: User, pool: Pool) -> list[InviteOut]:
     """RLS: only admins see invites (a member gets an empty list)."""
@@ -123,7 +109,7 @@ async def list_invites(user: User, pool: Pool) -> list[InviteOut]:
         return [InviteOut(**r) for r in await cur.fetchall()]
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
+@router.post("", status_code=status.HTTP_201_CREATED, dependencies=[Depends(limit("invite_create_hour"))])
 async def create_invite(
     body: InviteCreate, user: User, pool: Pool, settings: Annotated[Settings, Depends(get_settings)]
 ) -> InviteCreated:
@@ -163,7 +149,7 @@ async def revoke_invite(invite_id: UUID, user: User, pool: Pool) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/lookup", dependencies=[Depends(lookup_rate_limit)])
+@router.post("/lookup", dependencies=[Depends(limit_by_ip("invite_lookup_minute"))])
 async def lookup_invite(body: TokenBody, pool: Pool) -> InvitePreview:
     """Public: the invite page shows who invited you BEFORE you sign up. The token is the
     permission; we run as `anon`, which may only call invite_preview()."""
@@ -175,13 +161,18 @@ async def lookup_invite(body: TokenBody, pool: Pool) -> InvitePreview:
     return InvitePreview(**row)
 
 
-@router.post("/accept")
+@router.post("/accept", dependencies=[Depends(limit("invite_accept_hour"))])
 async def accept_invite(body: TokenBody, user: User, pool: Pool) -> Accepted:
     try:
         async with user_connection(pool, user.claims) as conn:
             cur = await conn.execute("select public.accept_invite(%s) as org_id", (body.token,))
             row = await cur.fetchone()
     except psycopg.Error as exc:
+        # Failed redemptions are worth an audit line (guessing / reusing links). Never the token.
+        await record_security_event(
+            pool, "invite_failed", user_id=user.user_id, severity="info",
+            details={"reason": (exc.diag.message_primary or type(exc).__name__)[:40]},
+        )
         raise_db_error(exc)
     assert row is not None
     return Accepted(organization_id=row["org_id"])

@@ -23,3 +23,15 @@ class ChunkingError(IngestionError):
 
 class EncryptedDocumentError(ParseError):
     """Password-protected or distribution-protected (배포용) document."""
+
+
+class FileLimitError(IngestionError):
+    """The file is over a safety limit (zip bomb, too many pages, too many parts)."""
+
+
+class ParseTimeoutError(ParseError):
+    """Reading the file took longer than the time limit (the parser process was stopped)."""
+
+
+class ParseResourceError(ParseError):
+    """The parser process ran out of its memory budget or crashed."""

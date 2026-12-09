@@ -60,7 +60,7 @@ type Props = {
   /** Agent answers: steps / results not already shown by an earlier message of the same run. */
   visibleSteps?: AgentStep[];
   visibleArtifacts?: Artifact[];
-  onApprove?: (message: UiMessage, edited: EmailPayload | CalendarPayload) => Promise<void>;
+  onApprove?: (message: UiMessage, edited: EmailPayload | CalendarPayload, acknowledgeRisk: boolean) => Promise<void>;
   onReject?: (message: UiMessage) => void;
 };
 
@@ -153,7 +153,7 @@ function AssistantMessage(props: Props) {
           key={`${agent.approval.action_id}${agent.approval.final ? "-final" : ""}`}
           approval={agent.approval}
           state={agent.approvalState}
-          onApprove={(edited) => props.onApprove!(m, edited)}
+          onApprove={(edited, acknowledgeRisk) => props.onApprove!(m, edited, acknowledgeRisk)}
           onReject={() => props.onReject!(m)}
         />
       )}

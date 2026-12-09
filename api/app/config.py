@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Annotated, Any, Literal
 
-from pydantic import AliasChoices, Field, SecretStr, field_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # A list setting written as "a, b, c" in .env. `NoDecode` stops pydantic-settings
@@ -130,6 +130,42 @@ class Settings(BaseSettings):
     mailpit_url: str = "http://127.0.0.1:54324"
     resend_api_key: SecretStr | None = None
 
+    # --- Security (Step 11) ---
+    debug: bool = False  # DEBUG log level; refused in production
+    # Host header must be one of these (TrustedHostMiddleware). "testserver" = FastAPI's TestClient.
+    allowed_hosts: list[str] = ["localhost", "127.0.0.1", "::1", "testserver"]
+    max_request_body_kb: int = 256  # JSON bodies; uploads have their own limit (max_upload_mb)
+    max_files_per_upload: int = 1
+    # Rate limits (Postgres-backed, shared by all processes). Per user unless noted.
+    chat_rate_limit_per_day: int = 200
+    agent_runs_per_day: int = 30
+    upload_rate_limit_per_hour: int = 30
+    invite_create_rate_limit_per_hour: int = 20
+    invite_accept_rate_limit_per_hour: int = 10
+    privacy_rate_limit_per_hour: int = 5  # account / organization deletion, retention runs
+    # Input limits
+    chat_message_max_chars: int = 2000
+    search_history_max_messages: int = 20
+    conversations_page_size_max: int = 100
+    messages_page_size_max: int = 500
+    # Prompt-injection guard: Llama Prompt Guard 2 on Groq (a classifier, never a chat model).
+    groq_guard_model: CommaList = ["meta-llama/llama-prompt-guard-2-86m"]
+    injection_guard_enabled: bool = True
+    injection_threshold: float = 0.5  # score (0-1) at or above this = flagged
+    injection_window_tokens: int = 400  # the model reads at most 512 tokens; leave a margin
+    injection_scan_concurrency: int = 2
+    injection_scan_max_wait_s: float = 65.0  # wait this long for the guard's per-minute limit
+    # File safety (all checked inside the isolated parser process)
+    zip_max_uncompressed_mb: int = 200
+    zip_max_entries: int = 3000
+    zip_max_ratio: int = 100  # uncompressed / compressed; zip bombs reach 1000x and more
+    pdf_max_pages: int = 500
+    parse_timeout_s: float = 60.0
+    parse_memory_mb: int = 1536
+    parse_max_workers: int = 2  # parser processes at the same time
+    # Privacy: delete conversations older than N days when an admin runs retention (None = off).
+    conversation_retention_days: int | None = None
+
     # --- Semantic answer cache (Step 8) ---
     semantic_cache_enabled: bool = True
     semantic_cache_threshold: float = 0.95  # cosine similarity of the standalone-query embeddings
@@ -142,7 +178,7 @@ class Settings(BaseSettings):
         default=None, validation_alias=AliasChoices("LANGFUSE_HOST", "LANGFUSE_BASE_URL")
     )
 
-    @field_validator("gemini_model", "groq_model", "openrouter_model", mode="before")
+    @field_validator("gemini_model", "groq_model", "openrouter_model", "groq_guard_model", mode="before")
     @classmethod
     def split_comma_list(cls, value: Any) -> Any:
         """Accept "a, b,c" (and still accept a real list)."""
@@ -162,6 +198,28 @@ class Settings(BaseSettings):
             return None
         return value
 
+    @field_validator("conversation_retention_days", mode="before")
+    @classmethod
+    def empty_is_off(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @model_validator(mode="after")
+    def production_checks(self) -> "Settings":
+        """ENVIRONMENT=production: refuse to start with missing secrets or unsafe options.
+        Failing at startup is much better than finding out from an incident."""
+        if not self.is_production:
+            return self
+        problems = production_problems(self)
+        if problems:
+            raise ValueError("Unsafe production configuration:\n- " + "\n- ".join(problems))
+        return self
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
+
     @property
     def jwt_issuer(self) -> str:
         return f"{self.supabase_url}/auth/v1"
@@ -170,6 +228,33 @@ class Settings(BaseSettings):
     def jwks_url(self) -> str:
         """Public keys Supabase Auth uses to sign tokens (asymmetric, ES256)."""
         return f"{self.supabase_url}/auth/v1/.well-known/jwks.json"
+
+
+def production_problems(s: Settings) -> list[str]:
+    problems: list[str] = []
+    if not s.supabase_publishable_key:
+        problems.append("SUPABASE_PUBLISHABLE_KEY is missing")
+    if "postgres:postgres@" in s.database_url or "127.0.0.1" in s.database_url or "localhost" in s.database_url:
+        problems.append("DATABASE_URL still points at the local development database")
+    if not s.supabase_url.startswith("https://"):
+        problems.append("SUPABASE_URL must use https")
+    if not s.app_url.startswith("https://"):
+        problems.append("APP_URL must use https")
+    if not s.gemini_api_key:
+        problems.append("GEMINI_API_KEY is missing (embeddings need it)")
+    if "*" in s.cors_origins:
+        problems.append("CORS_ORIGINS must not contain '*'")
+    if any(not o.startswith("https://") for o in s.cors_origins):
+        problems.append("every CORS origin must use https")
+    if "*" in s.allowed_hosts or not s.allowed_hosts:
+        problems.append("ALLOWED_HOSTS must list the real host names (no '*')")
+    if s.debug:
+        problems.append("DEBUG must be false")
+    if s.email_provider == "mailpit":
+        problems.append("EMAIL_PROVIDER=mailpit is for local development only")
+    if s.email_provider == "resend" and not s.resend_api_key:
+        problems.append("RESEND_API_KEY is missing")
+    return problems
 
 
 @lru_cache

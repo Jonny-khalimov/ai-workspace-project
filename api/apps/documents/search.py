@@ -5,7 +5,6 @@ shows everything they showed (Kiwi terms, keyword rank, vector similarity) and m
 and there is only one search code path to maintain and test.
 """
 
-import math
 from functools import lru_cache
 from typing import Annotated
 from uuid import UUID
@@ -17,7 +16,7 @@ from app.config import Settings, get_settings
 from core.auth import CurrentUser, get_current_user
 from core.db import DbPool, get_pool, user_connection
 from core.llm.gateway import LLMGateway, get_llm_gateway
-from core.ratelimit import SlidingWindowLimiter
+from core.ratelimit import limit
 from core.retrieval.query import HistoryMessage
 from core.retrieval.search import HybridSearcher, SearchConfig, SearchOptions, SearchResponse, SearchState
 
@@ -31,7 +30,7 @@ class SearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=500)
     team_id: UUID | None = None  # omitted = all of the user's teams
     document_ids: list[UUID] | None = Field(default=None, max_length=50)
-    history: list[HistoryMessage] = Field(default_factory=list, max_length=20)
+    history: list[HistoryMessage] = Field(default_factory=list, max_length=get_settings().search_history_max_messages)
     top_k: int = Field(default=5, ge=1, le=20)
     rewrite: bool | None = None  # None = automatic
     rerank: bool = True
@@ -44,11 +43,6 @@ def get_search_state() -> SearchState:
     return SearchState(get_settings().search_cache_size)
 
 
-@lru_cache
-def get_search_limiter() -> SlidingWindowLimiter:
-    return SlidingWindowLimiter(get_settings().search_rate_limit_per_minute, window_s=60.0)
-
-
 def get_searcher(
     pool: Pool,
     gateway: Annotated[LLMGateway, Depends(get_llm_gateway)],
@@ -58,17 +52,7 @@ def get_searcher(
     return HybridSearcher(pool, gateway, SearchConfig.from_settings(settings), state)
 
 
-def rate_limit(user: User, limiter: Annotated[SlidingWindowLimiter, Depends(get_search_limiter)]) -> None:
-    retry_after = limiter.check(str(user.user_id))
-    if retry_after is not None:
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            "Too many searches. Please wait a moment.",
-            headers={"Retry-After": str(math.ceil(retry_after))},
-        )
-
-
-@router.post("/search", dependencies=[Depends(rate_limit)])
+@router.post("/search", dependencies=[Depends(limit("search_minute"))])
 async def search(
     body: SearchRequest,
     user: User,

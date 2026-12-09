@@ -28,6 +28,8 @@ class ModelSpec:
     supports_tools: bool = False
     supports_vision: bool = False
     supports_embeddings: bool = False
+    # A classifier (e.g. Prompt Guard) returns a score, not text: never used for chat tasks.
+    classifier: bool = False
     # Free-tier limits. None = no limit we know of.
     rpm: int | None = None
     tokens_per_minute: int | None = None
@@ -89,6 +91,25 @@ MODEL_CATALOG: dict[str, ModelSpec] = {
         tokens_per_minute=8_000,
         requests_per_day=1000,
         tokens_per_day=200_000,
+    ),
+    # --- Groq: Llama Prompt Guard 2 (classifier). One text per request, max 512 tokens;
+    # the reply is the injection probability as text, e.g. "0.9993". Limits from the
+    # x-ratelimit-* headers our key receives (checked 2026-12-08): 14,400 RPD, 15,000 TPM.
+    "meta-llama/llama-prompt-guard-2-86m": ModelSpec(
+        max_context_tokens=512,
+        classifier=True,
+        rpm=30,
+        tokens_per_minute=15_000,
+        requests_per_day=14_400,
+        tokens_per_day=500_000,
+    ),
+    "meta-llama/llama-prompt-guard-2-22m": ModelSpec(
+        max_context_tokens=512,
+        classifier=True,
+        rpm=30,
+        tokens_per_minute=15_000,
+        requests_per_day=14_400,
+        tokens_per_day=500_000,
     ),
 }
 

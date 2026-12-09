@@ -16,7 +16,7 @@ import core.retrieval.search as search_module
 from core.llm.catalog import ModelSpec
 from core.llm.chains import ModelRef
 from core.llm.errors import RateLimitedError
-from core.ratelimit import SlidingWindowLimiter
+from core.ratelimit import Limit, MemoryRateLimiter
 from core.retrieval.cache import LRUCache
 from core.retrieval.fusion import Candidate, apply_article_boost, diversify, fuse, remove_near_duplicates, rrf_scores
 from core.retrieval.query import HistoryMessage, find_refs, keyword_terms, rewrite_query, safe_term, should_rewrite
@@ -301,11 +301,13 @@ def test_lru_cache_evicts_least_recently_used() -> None:
     assert cache.get("b") is None and cache.get("a") == 1 and cache.get("c") == 3
 
 
-def test_rate_limiter_sliding_window() -> None:
+async def test_rate_limiter_fixed_window() -> None:
     now = [0.0]
-    limiter = SlidingWindowLimiter(2, window_s=60, clock=lambda: now[0])
-    assert limiter.check("u") is None and limiter.check("u") is None
-    assert limiter.check("u") == pytest.approx(60)
-    assert limiter.check("other") is None  # per user
-    now[0] = 60.0
-    assert limiter.check("u") is None
+    limiter = MemoryRateLimiter(clock=lambda: now[0])
+    search = Limit("search_minute", 2, 60)
+    assert (await limiter.hit(search, "u")).allowed and (await limiter.hit(search, "u")).allowed
+    blocked = await limiter.hit(search, "u")
+    assert not blocked.allowed and blocked.retry_after_s == 60
+    assert (await limiter.hit(search, "other")).allowed  # per user
+    now[0] = 60.0  # next window
+    assert (await limiter.hit(search, "u")).allowed

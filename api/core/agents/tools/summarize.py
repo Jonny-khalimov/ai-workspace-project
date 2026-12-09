@@ -213,6 +213,7 @@ async def store_summary(
 
 async def run_summarize(ctx: ToolContext, args: SummarizeArgs) -> ToolOutput:
     doc = ctx.document(args.document_id)
+    ctx.note_document(doc)  # the whole document goes into the summary (also a cached one)
     focus = normalize_focus(args.focus)
     cached = await cached_summary(ctx, doc.id, doc.updated_at, focus)
     if cached is not None:

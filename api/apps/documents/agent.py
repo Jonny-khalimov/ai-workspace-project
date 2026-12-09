@@ -28,7 +28,7 @@ from apps.documents.sse import events_until_disconnect
 from apps.documents.search import get_search_state
 from core.agents.service import AgentService
 from core.agents.store import ActionRecord, AgentStore
-from core.agents.tools.actions import PayloadError, validate_payload
+from core.agents.tools.actions import PayloadError, log_blocked_recipients, validate_payload
 from core.agents.tools.base import AgentConfig
 from core.agents.tools.report import render_report_docx
 from core.auth import CurrentUser, get_current_user
@@ -47,6 +47,8 @@ SSE_HEADERS = {"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "
 
 class ApproveRequest(BaseModel):
     edited_payload: dict[str, Any] | None = None
+    # Step 11: required when the run read flagged/unscanned document text (action.risk is set).
+    acknowledge_risk: bool = False
 
 
 class ActionOut(BaseModel):
@@ -62,6 +64,7 @@ class ActionOut(BaseModel):
     result: dict[str, Any] | None
     error: str | None
     created_at: datetime
+    risk: dict[str, Any] | None = None
 
 
 class Recipient(BaseModel):
@@ -109,7 +112,7 @@ def action_out(action: ActionRecord) -> ActionOut:
         id=action.id, run_id=action.run_id, type=action.type, status=action.effective_status(),
         proposed_payload=action.proposed_payload, final_payload=action.final_payload, expires_at=action.expires_at,
         decided_at=action.decided_at, executed_at=action.executed_at, result=result, error=action.error,
-        created_at=action.created_at,
+        created_at=action.created_at, risk=action.risk,
     )
 
 
@@ -138,6 +141,13 @@ async def approve_action(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> StreamingResponse:
     action = await pending_action(store, user, action_id)
+    if action.risk and not body.acknowledge_risk:
+        # The run read text that tried to instruct the AI (or was not scanned yet): a plain
+        # "approve" is not enough, the user must confirm they saw the warning.
+        raise HTTPException(status.HTTP_409_CONFLICT, {
+            "code": "risk_ack_required",
+            "message": "이 작업은 의심스러운 문서 내용을 읽은 뒤 만들어졌습니다. 경고를 확인하고 다시 승인해 주세요.",
+        })
     members = await store.members(user.claims)
     allowed = {m.email.lower() for m in members} | ({user.email.lower()} if user.email else set())
     raw = body.edited_payload if body.edited_payload is not None else action.proposed_payload
@@ -147,10 +157,12 @@ async def approve_action(
             claims=user.claims,
         )
     except PayloadError as err:
+        await log_blocked_recipients(store.pool, err, org_id=None, user_id=user.user_id, source="approval_edit")
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, {"message": str(err), "code": "invalid_payload"}) from err
     if not await store.decide_action(action.id, user.user_id, "approved", final):
         raise HTTPException(status.HTTP_409_CONFLICT, {"message": "이미 처리되었거나 만료된 요청입니다.", "code": "conflict"})
-    logger.info("agent_action_approved action=%s type=%s edited=%s", action.id, action.type, body.edited_payload is not None)
+    logger.info("agent_action_approved action=%s type=%s edited=%s risk_acknowledged=%s", action.id, action.type,
+                body.edited_payload is not None, bool(action.risk))
     return StreamingResponse(
         events_until_disconnect(service.resume(user.claims, action)), media_type="text/event-stream", headers=SSE_HEADERS
     )
@@ -225,4 +237,3 @@ def agent_settings(_: User, settings: Annotated[Settings, Depends(get_settings)]
         email_from=settings.email_from,
         mailpit_url=settings.mailpit_url if settings.email_provider == "mailpit" else None,
     )
-

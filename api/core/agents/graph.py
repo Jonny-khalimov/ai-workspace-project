@@ -45,6 +45,8 @@ from core.email import EmailError
 from core.llm.errors import LLMError
 from core.llm.types import ChatMessage, ToolCall
 from core.rag.prompt import PromptSource
+from core.security.canary import leaked
+from core.security.events import record_security_event
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +65,8 @@ class AgentState(TypedDict, total=False):
     validation_errors: int
     final: str | None
     status: AgentStatus
+    canary: str  # Step 11: the random marker in this run's system prompt
+    risk: dict[str, list[str]]  # Step 11: flagged / unscanned chunks this run has read
 
 
 # ---- (de)serialization helpers ------------------------------------------------------------
@@ -76,7 +80,7 @@ def source_to_dict(s: PromptSource) -> dict[str, Any]:
     return {
         "n": s.n, "chunk_id": str(s.chunk_id), "document_id": str(s.document_id), "document_title": s.document_title,
         "heading_path": list(s.heading_path), "page_start": s.page_start, "page_end": s.page_end,
-        "content": s.content[:2000], "shortened": s.shortened,
+        "content": s.content[:2000], "shortened": s.shortened, "flagged": s.flagged, "unscanned": s.unscanned,
     }
 
 
@@ -85,7 +89,21 @@ def source_from_dict(d: dict[str, Any]) -> PromptSource:
         n=d["n"], chunk_id=UUID(d["chunk_id"]), document_id=UUID(d["document_id"]),
         document_title=d["document_title"], heading_path=d["heading_path"], page_start=d["page_start"],
         page_end=d["page_end"], content=d["content"], shortened=d.get("shortened", False),
+        flagged=d.get("flagged", False), unscanned=d.get("unscanned", False),
     )
+
+
+def risk_of(ctx: ToolContext) -> dict[str, list[str]]:
+    return {"flagged": sorted(ctx.risk_flagged), "unscanned": sorted(ctx.risk_unscanned),
+            "documents": sorted(ctx.risk_documents)}
+
+
+def action_risk(risk: dict[str, list[str]]) -> dict[str, object] | None:
+    """What the approval card shows; None when the run read nothing suspicious."""
+    if not risk.get("flagged") and not risk.get("unscanned"):
+        return None
+    return {"flagged_sources": len(risk.get("flagged", [])), "unscanned_sources": len(risk.get("unscanned", [])),
+            "documents": risk.get("documents", [])[:10]}
 
 
 def args_summary(tool: str, args: dict[str, Any]) -> str:
@@ -160,6 +178,11 @@ def build_graph(ctx: ToolContext, checkpointer: BaseCheckpointSaver[Any] | None)
         artifacts = list(state.get("artifacts", []))
         invalid = state.get("validation_errors", 0)
         tools = offered(state)
+        # The run's injection risk so far (kept in the state, so it survives an approval pause).
+        previous = state.get("risk") or {}
+        ctx.risk_flagged.update(previous.get("flagged", []))
+        ctx.risk_unscanned.update(previous.get("unscanned", []))
+        ctx.risk_documents.update(previous.get("documents", []))
 
         def tool_message(call: ToolCall, content: str) -> None:
             text = content if len(content) <= cfg.tool_result_chars else content[: cfg.tool_result_chars] + "\n…(생략)"
@@ -167,7 +190,7 @@ def build_graph(ctx: ToolContext, checkpointer: BaseCheckpointSaver[Any] | None)
 
         def result(**extra: Any) -> dict[str, Any]:
             return {"messages": messages, "sources": sources, "steps": steps, "artifacts": artifacts,
-                    "validation_errors": invalid, "pending_calls": pending, **extra}
+                    "validation_errors": invalid, "pending_calls": pending, "risk": risk_of(ctx), **extra}
 
         while pending:
             call = ToolCall.model_validate(pending.pop(0))
@@ -212,16 +235,32 @@ def build_graph(ctx: ToolContext, checkpointer: BaseCheckpointSaver[Any] | None)
                 assert tool.prepare is not None
                 try:
                     payload = await tool.prepare(ctx, args)
+                    canary = state.get("canary", "")
+                    if canary and leaked(canary, json.dumps(payload, ensure_ascii=False)):
+                        # The model put its secret instructions into an email: never propose that.
+                        await record_security_event(
+                            ctx.pool, "canary_leak", org_id=ctx.org_id, user_id=ctx.user_id, severity="critical",
+                            details={"run_id": str(ctx.run_id), "tool": call.name, "where": "action_payload"},
+                        )
+                        raise ToolError(friendly(ctx, "보안 검사에서 차단된 내용이 있어 이 작업을 만들 수 없습니다.",
+                                                 "This action was blocked by a security check."))
                 except ToolError as err:
                     step.update(ok=False, error=str(err), duration_ms=int((time.perf_counter() - started) * 1000))
                     steps.append(step)
                     emit_step(step, "error")
                     tool_message(call, f"오류: {err}")
                     continue
+                risk = action_risk(risk_of(ctx))
+                if risk and risk["flagged_sources"]:
+                    # Not blocked (the user may still want it), but audited and shown with a warning.
+                    await record_security_event(
+                        ctx.pool, "injection_action", org_id=ctx.org_id, user_id=ctx.user_id,
+                        details={"run_id": str(ctx.run_id), "tool": call.name, **risk},
+                    )
                 action = await ctx.store.create_action(
                     action_id=action_id_for(ctx.run_id, call.id), run_id=ctx.run_id, user=ctx.user(),
                     type=call.name,  # type: ignore[arg-type]
-                    payload=payload, ttl=timedelta(minutes=cfg.action_ttl_minutes),
+                    payload=payload, ttl=timedelta(minutes=cfg.action_ttl_minutes), risk=risk,
                 )
                 step.update(duration_ms=int((time.perf_counter() - started) * 1000),
                             summary=friendly(ctx, "승인 대기 중", "waiting for approval"))
@@ -230,7 +269,7 @@ def build_graph(ctx: ToolContext, checkpointer: BaseCheckpointSaver[Any] | None)
                 return result(pending_action={
                     "action_id": str(action.id), "type": action.type, "payload": action.proposed_payload,
                     "expires_at": action.expires_at.isoformat(), "tool_call_id": call.id, "tool_name": call.name,
-                    "step_id": call.id,
+                    "step_id": call.id, "risk": action.risk,
                 })
 
             assert tool.run is not None

@@ -104,6 +104,28 @@ class ToolContext:
     # Set by the tools node before each call:
     source_offset: int = 0  # a tool numbers its new sources from source_offset + 1
     progress: Callable[[str], None] = lambda _label: None  # update the running step's label
+    # Step 11: what this run has READ that Prompt Guard flagged (or could not scan yet).
+    # Tools report it with note_chunk / note_document; the graph keeps it in the run state.
+    risk_flagged: set[str] = field(default_factory=set)
+    risk_unscanned: set[str] = field(default_factory=set)
+    risk_documents: set[str] = field(default_factory=set)
+
+    def note_chunk(self, chunk_id: UUID, document_title: str, *, flagged: bool, unscanned: bool) -> None:
+        if flagged:
+            self.risk_flagged.add(str(chunk_id))
+            self.risk_documents.add(document_title)
+        elif unscanned:
+            self.risk_unscanned.add(str(chunk_id))
+            self.risk_documents.add(document_title)
+
+    def note_document(self, doc: DocumentInfo) -> None:
+        """A whole document went into the context (e.g. a summary): its flags count."""
+        if doc.flagged_chunks:
+            self.risk_flagged.add(f"document:{doc.id}")
+            self.risk_documents.add(doc.title)
+        elif not doc.scan_done:
+            self.risk_unscanned.add(f"document:{doc.id}")
+            self.risk_documents.add(doc.title)
 
     def document(self, document_id: UUID) -> DocumentInfo:
         for doc in self.documents:

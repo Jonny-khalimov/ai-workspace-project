@@ -1,6 +1,6 @@
 "use client";
 
-import { FileSpreadsheet, FileText, Loader2, RefreshCw, RotateCw, Trash2 } from "lucide-react";
+import { FileSpreadsheet, FileText, Loader2, RefreshCw, RotateCw, Trash2, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
@@ -27,7 +27,26 @@ export function FileIcon({ type, className }: { type: FileType | null; className
 }
 
 export const isBusy = (d: DocumentItem) =>
-  d.status === "processing" || d.status === "uploading" || d.embedding_status === "embedding";
+  d.status === "processing" ||
+  d.status === "uploading" ||
+  d.embedding_status === "embedding" ||
+  d.injection_scan_status === "scanning";
+
+/** Step 11: ⚠️ when the injection scanner flagged text in this document that tries to instruct the AI. */
+export function InjectionBadge({ doc }: { doc: DocumentItem }) {
+  const { t } = useI18n();
+  if (!doc.injection_flagged_chunks) return null;
+  return (
+    <Badge
+      variant="outline"
+      className="gap-1 border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+      title={t("docs.injection.flaggedHint")}
+    >
+      <TriangleAlert className="size-3" />
+      {t("docs.injection.flagged", { n: doc.injection_flagged_chunks })}
+    </Badge>
+  );
+}
 
 type Props = {
   documents: DocumentItem[];
@@ -87,6 +106,7 @@ export function DocumentTable({ documents, showTeam, selected, onSelect, onRepro
                   {doc.title}
                 </span>
                 <span className="text-xs uppercase text-muted-foreground">{doc.file_type}</span>
+                <InjectionBadge doc={doc} />
               </Link>
             </TableCell>
             {showTeam && (

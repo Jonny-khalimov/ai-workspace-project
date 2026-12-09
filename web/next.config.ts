@@ -1,9 +1,59 @@
 import type { NextConfig } from "next";
 
+/**
+ * Step 11: security headers for every page.
+ *
+ * Content-Security-Policy (CSP) = an allow-list the BROWSER enforces: where scripts, styles,
+ * API calls, frames and images may come from. If an attacker ever got HTML into a page, the
+ * browser would still refuse to load their script from another site or send data elsewhere.
+ *
+ * Why 'unsafe-inline' for scripts: Next.js puts small inline <script> tags in every page. The
+ * strict alternative (a per-request nonce) needs fully dynamic rendering, which does not work
+ * with Partial Prerendering (`cacheComponents`), so we use the "without nonces" policy from the
+ * Next.js CSP guide. Our main XSS defence is that React escapes all text and we never use
+ * dangerouslySetInnerHTML (see components/__tests__/xss.test.tsx). Listed in SECURITY.md.
+ */
+const isDev = process.env.NODE_ENV === "development";
+const isProduction = process.env.NODE_ENV === "production" && process.env.NEXT_PUBLIC_APP_ENV === "production";
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "http://127.0.0.1:54321";
+
+/** "http://127.0.0.1:54321/x" -> "http://127.0.0.1:54321" (CSP sources are origins). */
+const origin = (url: string) => new URL(url).origin;
+
+const csp = [
+  "default-src 'self'",
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`, // dev: React debugging uses eval
+  "style-src 'self' 'unsafe-inline'", // Tailwind / Base UI inline styles
+  "img-src 'self' data: blob:",
+  "font-src 'self'", // next/font serves the fonts from our own origin
+  // fetch / SSE: our API and Supabase (auth). Dev: the hot-reload websocket.
+  `connect-src 'self' ${origin(API_URL)} ${origin(SUPABASE_URL)}${isDev ? " ws: wss:" : ""}`,
+  `frame-src ${origin(SUPABASE_URL)}`, // the PDF preview is a signed Storage URL in an <iframe>
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'", // nobody may put OUR pages in a frame (clickjacking)
+  ...(isProduction ? ["upgrade-insecure-requests"] : []),
+].join("; ");
+
+const securityHeaders = [
+  { key: "Content-Security-Policy", value: csp },
+  { key: "X-Content-Type-Options", value: "nosniff" }, // never guess a file's type
+  { key: "X-Frame-Options", value: "DENY" }, // old browsers: same as frame-ancestors 'none'
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" }, // other sites see only our origin
+  // Camera and location off; the microphone stays allowed for our own pages (meeting recorder, Step 12+).
+  { key: "Permissions-Policy", value: "camera=(), geolocation=(), microphone=(self)" },
+  { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+  // HTTPS-only for two years, production only (on http://localhost it would break local dev).
+  ...(isProduction ? [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }] : []),
+];
+
 const nextConfig: NextConfig = {
-  /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
+  poweredByHeader: false, // don't advertise the framework
   turbopack: {
     rules: {
       "*.css": {
@@ -11,6 +61,9 @@ const nextConfig: NextConfig = {
         as: "*.css",
       },
     },
+  },
+  async headers() {
+    return [{ source: "/(.*)", headers: securityHeaders }];
   },
 };
 

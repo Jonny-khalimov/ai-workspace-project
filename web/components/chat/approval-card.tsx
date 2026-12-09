@@ -20,7 +20,7 @@ type Props = {
   approval: Approval;
   state: ApprovalState;
   /** Throws (with the server's message) if the edited payload is refused, e.g. an outside address. */
-  onApprove: (edited: EmailPayload | CalendarPayload) => Promise<void>;
+  onApprove: (edited: EmailPayload | CalendarPayload, acknowledgeRisk: boolean) => Promise<void>;
   onReject: () => void;
 };
 
@@ -141,6 +141,9 @@ export function ApprovalCard({ approval, state, onApprove, onReject }: Props) {
   const [email, setEmail] = useState<EmailPayload>(() => approval.payload as EmailPayload);
   const [event, setEvent] = useState<CalendarPayload>(() => approval.payload as CalendarPayload);
   const [error, setError] = useState<string | null>(null);
+  // Step 11: the run read suspicious document text -> the user must confirm they saw the warning.
+  const risk = approval.risk && (approval.risk.flagged_sources > 0 || approval.risk.unscanned_sources > 0) ? approval.risk : null;
+  const [riskAccepted, setRiskAccepted] = useState(false);
   // Any edit clears the last server error (e.g. after removing a blocked address).
   const changeEmail = (next: EmailPayload) => {
     setEmail(next);
@@ -157,7 +160,7 @@ export function ApprovalCard({ approval, state, onApprove, onReject }: Props) {
   async function approve() {
     setError(null);
     try {
-      await onApprove(isEmail ? email : event);
+      await onApprove(isEmail ? email : event, riskAccepted);
     } catch (err) {
       setError(errorMessage(err, t("common.unknownError")));
     }
@@ -235,6 +238,24 @@ export function ApprovalCard({ approval, state, onApprove, onReject }: Props) {
         </div>
       )}
 
+      {risk && (
+        <div className="flex flex-col gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs" role="alert">
+          <p className="flex items-start gap-1.5 font-medium text-amber-700 dark:text-amber-400">
+            <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+            {risk.flagged_sources > 0 ? t("agent.riskFlagged") : t("agent.riskUnscanned")}
+          </p>
+          {risk.documents.length > 0 && (
+            <p className="text-muted-foreground">{t("agent.riskDocuments", { titles: risk.documents.join(", ") })}</p>
+          )}
+          {editable && (
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={riskAccepted} onChange={(e) => setRiskAccepted(e.target.checked)} />
+              {t("agent.riskAcknowledge")}
+            </label>
+          )}
+        </div>
+      )}
+
       {(error || (expired && state.status !== "rejected")) && (
         <p className="flex items-start gap-1.5 rounded-md bg-destructive/10 p-2 text-xs text-destructive" role="alert">
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
@@ -247,7 +268,7 @@ export function ApprovalCard({ approval, state, onApprove, onReject }: Props) {
           <Button variant="outline" size="sm" onClick={onReject} disabled={busy}>
             {t("agent.cancel")}
           </Button>
-          <Button size="sm" onClick={() => void approve()} disabled={busy || (isEmail && email.to.length === 0)}>
+          <Button size="sm" onClick={() => void approve()} disabled={busy || (isEmail && email.to.length === 0) || (risk !== null && !riskAccepted)}>
             {busy ? t("agent.sending") : isEmail ? t("agent.send") : t("agent.createEvent")}
           </Button>
         </div>

@@ -352,7 +352,12 @@ export function ChatView() {
     );
 
   /** Approve (maybe edited) or reject a pending action; the rest of the run streams into a new answer. */
-  async function decide(m: UiMessage, decision: "approve" | "reject", edited?: EmailPayload | CalendarPayload) {
+  async function decide(
+    m: UiMessage,
+    decision: "approve" | "reject",
+    edited?: EmailPayload | CalendarPayload,
+    acknowledgeRisk = false,
+  ) {
     const approval = m.agent?.approval;
     if (!approval || streaming) return;
     const previous = m.agent?.approvalState ?? { status: "pending" as const };
@@ -374,7 +379,7 @@ export function ChatView() {
     const controller = new AbortController();
     abortRef.current = controller;
     try {
-      if (decision === "approve") await approveAction(approval.action_id, edited ?? null, onEvent, controller.signal);
+      if (decision === "approve") await approveAction(approval.action_id, edited ?? null, onEvent, controller.signal, acknowledgeRisk);
       else await rejectAction(approval.action_id, onEvent, controller.signal);
       if (decision === "reject") setApprovalState(approval.action_id, { status: "rejected" });
     } catch (err) {
@@ -650,7 +655,7 @@ export function ChatView() {
                     onRegenerate={(msg) => askAgain(msg, true)}
                     visibleSteps={parts.get(m.key)?.steps}
                     visibleArtifacts={parts.get(m.key)?.artifacts}
-                    onApprove={(msg, edited) => decide(msg, "approve", edited)}
+                    onApprove={(msg, edited, ack) => decide(msg, "approve", edited, ack)}
                     onReject={(msg) => void decide(msg, "reject")}
                   />
                 ))

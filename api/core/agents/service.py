@@ -42,6 +42,8 @@ from core.rag.prompt import detect_language
 from core.rag.service import ChatEvent, friendly_error
 from core.rag.store import AssistantRecord, ChatStore, make_title
 from core.retrieval.query import HistoryMessage
+from core.security.canary import canary_instruction, leaked, new_canary, safe_message
+from core.security.events import record_security_event
 
 logger = logging.getLogger(__name__)
 
@@ -198,8 +200,10 @@ class AgentService:
             actions = wants_action(turn.question)
             tools = READ_TOOLS + (ACTION_TOOLS if actions else [])
             scope = [d for d in ctx.documents if d.id in set(turn.document_ids)]
+            canary = new_canary()
             system = system_prompt(user_name=turn.user.full_name, user_email=turn.user.email, members=ctx.members,
                                    documents=ctx.documents, scope=scope, actions_enabled=actions)
+            system += canary_instruction(canary)
             messages = [ChatMessage(role="system", content=system)]
             messages += [ChatMessage(role=m.role, content=m.content) for m in turn.history]
             messages.append(ChatMessage(role="user", content=turn.question))
@@ -207,6 +211,7 @@ class AgentService:
                 "tool_names": [t.name for t in tools], "messages": [dump_message(m) for m in messages],
                 "pending_calls": [], "pending_action": None, "sources": [], "steps": [], "artifacts": [],
                 "model_calls": 0, "validation_errors": 0, "final": None, "status": "running",
+                "canary": canary, "risk": {"flagged": [], "unscanned": [], "documents": []},
             }
         except Exception as err:  # noqa: BLE001
             logger.exception("agent_setup_failed run=%s", turn.run_id)
@@ -314,8 +319,16 @@ class AgentService:
             else:
                 sources = [source_from_dict(s) for s in values.get("sources", [])]
                 status: RunStatus = values.get("status") or "complete"
-                async for event in self._finish(segment, ctx, values.get("final") or "", sources, steps, artifacts,
-                                                status, metered):
+                final = values.get("final") or ""
+                if leaked(values.get("canary", ""), final):
+                    # The final answer contains the secret marker: block it (Step 11).
+                    logger.warning("canary_leak run=%s", segment.run_id)
+                    await record_security_event(
+                        self.pool, "canary_leak", org_id=ctx.org_id, user_id=ctx.user_id, severity="critical",
+                        details={"run_id": str(segment.run_id), "where": "agent_answer", "answer_chars": len(final)},
+                    )
+                    final, sources, status = safe_message(ctx.language), [], "failed"
+                async for event in self._finish(segment, ctx, final, sources, steps, artifacts, status, metered):
                     yield event
         finally:
             if not task.done():
@@ -344,6 +357,7 @@ class AgentService:
         approval = {
             "action_id": pending.get("action_id"), "type": pending.get("type"), "payload": pending.get("payload"),
             "expires_at": pending.get("expires_at"), "run_id": str(segment.run_id),
+            "risk": pending.get("risk"),  # Step 11: the card shows a warning and needs an explicit OK
         }
         yield ChatEvent("approval_required", approval)
         agent = {"run_id": str(segment.run_id), "status": "waiting_approval", "steps": steps, "artifacts": artifacts,

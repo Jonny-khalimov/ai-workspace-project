@@ -12,6 +12,7 @@ import apps.documents.chat as chat_module
 from app.main import app
 from apps.documents.agent import get_agent_service
 from apps.documents.chat import events_until_disconnect, get_answer_service
+from core.ratelimit import MemoryRateLimiter, get_rate_limiter
 from core.auth import CurrentUser, get_current_user
 from core.db import get_pool
 from core.llm.errors import PermanentError
@@ -219,6 +220,7 @@ def test_chat_endpoint_streams_sse_in_order(monkeypatch: pytest.MonkeyPatch) -> 
         get_current_user: lambda: user, get_pool: lambda: None, get_answer_service: lambda: service,
         # Step 10: these questions are routed to Q&A by the rules, so the agent is never used.
         get_agent_service: lambda: None, get_llm_gateway: lambda: service.gateway,
+        get_rate_limiter: lambda: MemoryRateLimiter(),  # Step 11: Postgres in the app, memory here
     })
     try:
         client = TestClient(app)  # no lifespan: nothing real is used

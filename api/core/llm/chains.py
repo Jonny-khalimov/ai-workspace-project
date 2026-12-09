@@ -13,6 +13,8 @@ GROQ = "groq"
 OPENROUTER = "openrouter"
 
 TASKS: tuple[Task, ...] = get_args(Task.__value__)
+# Tasks that may have an empty chain: the app works without them (degrades gracefully).
+OPTIONAL_TASKS: frozenset[Task] = frozenset({"guard"})
 
 
 @dataclass(frozen=True)
@@ -38,7 +40,9 @@ def _dedupe(refs: list[ModelRef]) -> list[ModelRef]:
     return result
 
 
-def build_chains(models: Mapping[str, Sequence[str]]) -> dict[Task, list[ModelRef]]:
+def build_chains(
+    models: Mapping[str, Sequence[str]], guard: Mapping[str, Sequence[str]] | None = None
+) -> dict[Task, list[ModelRef]]:
     """Build chains from the ENABLED providers' model lists (order = priority).
 
     answer: GEMINI[0] -> GROQ[0] -> rest of GEMINI -> rest of GROQ -> OPENROUTER
@@ -52,10 +56,14 @@ def build_chains(models: Mapping[str, Sequence[str]]) -> dict[Task, list[ModelRe
     agent:  Gemini lite models -> GROQ -> rest of GEMINI, tool-capable models only
             (one agent task = several calls with growing prompts: lite models have
             15 RPM / 250K TPM; flash has only 20 requests per DAY, so it is last)
+    guard:  the `guard` models (classifiers like Prompt Guard), in their own list. A classifier
+            is NEVER part of a chat chain (it returns a score, not an answer), even if its id
+            ends up in GROQ_MODEL by mistake; and a chat model is never used as the guard.
     """
 
     def refs(provider: str) -> list[ModelRef]:
-        return [ModelRef(provider, m, get_spec(m)) for m in models.get(provider, [])]
+        found = [ModelRef(provider, m, get_spec(m)) for m in models.get(provider, [])]
+        return [r for r in found if not r.spec.classifier]
 
     gemini, groq, openrouter = refs(GEMINI), refs(GROQ), refs(OPENROUTER)
     chains: dict[Task, list[ModelRef]] = {
@@ -70,6 +78,12 @@ def build_chains(models: Mapping[str, Sequence[str]]) -> dict[Task, list[ModelRe
             + openrouter
             if r.spec.supports_tools
         ],
+        "guard": [
+            ModelRef(provider, m, get_spec(m))
+            for provider, model_ids in (guard or {}).items()
+            for m in model_ids
+            if get_spec(m).classifier
+        ],
     }
     return {task: _dedupe(chain) for task, chain in chains.items()}
 
@@ -78,6 +92,8 @@ def validate_chains(chains: Mapping[Task, Sequence[ModelRef]], providers: Sequen
     """Fail at startup (not at the first user request) if the config is broken."""
     for task in TASKS:
         chain = chains.get(task, [])
+        if not chain and task in OPTIONAL_TASKS:
+            continue
         if not chain:
             raise LLMConfigError(
                 f"Task chain '{task}' is empty. Check the API keys and model lists "

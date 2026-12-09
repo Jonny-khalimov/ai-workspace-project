@@ -100,6 +100,10 @@ class EmbeddingError(LLMError):
         self.quota = quota
 
 
+class ClassifierOutputError(LLMError):
+    """A classifier answered with something that is not a score."""
+
+
 class JSONOutputError(LLMError):
     """The model did not return valid JSON for the schema, even after one repair attempt."""
 

@@ -122,6 +122,7 @@ class RecordingEmail:
 class FakeAgentStore:
     """AgentStore in memory. get_* filter by the caller's user id, like RLS does."""
 
+    pool: Any = None  # security events are only logged (no database in offline tests)
     documents_list: list[DocumentInfo] = field(default_factory=list)
     members_list: list[Member] = field(default_factory=lambda: [
         Member(ME, "나", ME_EMAIL), Member(uuid4(), "김민지", COLLEAGUE),
@@ -163,12 +164,13 @@ class FakeAgentStore:
         return run if run and str(run.user_id) == claims["sub"] else None
 
     async def create_action(self, *, action_id: UUID, run_id: UUID, user: UserInfo, type: ActionType,
-                            payload: dict[str, Any], ttl: timedelta) -> ActionRecord:
+                            payload: dict[str, Any], ttl: timedelta,
+                            risk: dict[str, Any] | None = None) -> ActionRecord:
         now = datetime.now(UTC)
         self.actions.setdefault(action_id, ActionRecord(
             id=action_id, run_id=run_id, user_id=user.user_id, type=type, proposed_payload=payload, final_payload=None,
             status="pending", expires_at=now + ttl, decided_at=None, executed_at=None, result=None, error=None,
-            created_at=now,
+            created_at=now, risk=risk,
         ))
         return self.actions[action_id]
 

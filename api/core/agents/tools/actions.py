@@ -21,6 +21,7 @@ from core.agents.tools.base import Tool, ToolContext, ToolError, ko_en
 from core.agents.tools.recipients import RecipientError, check_recipients
 from core.agents.tools.report import render_report_docx
 from core.email import Attachment, EmailSender, OutgoingEmail
+from core.security.events import record_security_event
 
 SEOUL = ZoneInfo("Asia/Seoul")
 MAX_EVENT_HOURS = 12
@@ -242,9 +243,21 @@ def _prepare(type: ActionType) -> Any:
                 store=ctx.store, claims=ctx.claims,
             )
         except PayloadError as err:
+            await log_blocked_recipients(ctx.pool, err, org_id=ctx.org_id, user_id=ctx.user_id, source="agent")
             raise ToolError(str(err)) from err
 
     return prepare
+
+
+async def log_blocked_recipients(pool: Any, err: PayloadError, *, org_id: Any, user_id: Any, source: str) -> None:
+    """A recipient outside the allowlist is a security event (often the goal of an injection)."""
+    cause = err.__cause__
+    if isinstance(cause, RecipientError) and cause.outside:
+        await record_security_event(
+            pool, "blocked_recipient", org_id=org_id, user_id=user_id,
+            details={"source": source, "count": len(cause.outside),
+                     "domains": sorted({a.rsplit("@", 1)[-1] for a in cause.outside})},
+        )
 
 
 EMAIL_TOOL = Tool(

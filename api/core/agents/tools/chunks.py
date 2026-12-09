@@ -17,12 +17,14 @@ class DocChunk:
     page_start: int | None
     page_end: int | None
     chunk_type: str
+    flagged: bool = False  # Step 11: Prompt Guard verdict
+    unscanned: bool = False
 
     def source(self, n: int, document_id: UUID, document_title: str) -> PromptSource:
         return PromptSource(
             n=n, chunk_id=self.id, document_id=document_id, document_title=document_title,
             heading_path=self.heading_path, page_start=self.page_start, page_end=self.page_end,
-            content=self.content,
+            content=self.content, flagged=self.flagged, unscanned=self.unscanned,
         )
 
 
@@ -35,7 +37,9 @@ async def load_chunks(ctx: ToolContext, document_id: UUID, chunk_ids: list[UUID]
     async with user_connection(ctx.pool, ctx.claims) as conn:
         cur = await conn.execute(
             f"select id, chunk_index, content, heading_path, page_start, page_end, chunk_type, "
-            f"coalesce((metadata ->> 'overlap_chars')::int, 0) as overlap from public.chunks "
+            f"coalesce((metadata ->> 'overlap_chars')::int, 0) as overlap, "
+            f"coalesce((metadata ->> 'injection_flagged')::boolean, false) as flagged, "
+            f"coalesce(metadata ->> 'injection_scan', 'pending') <> 'done' as unscanned from public.chunks "
             f"where {where} order by chunk_index",
             params,
         )
@@ -44,7 +48,7 @@ async def load_chunks(ctx: ToolContext, document_id: UUID, chunk_ids: list[UUID]
         DocChunk(
             id=r["id"], index=r["chunk_index"], content=r["content"][r["overlap"]:].strip(),
             heading_path=list(r["heading_path"] or []), page_start=r["page_start"], page_end=r["page_end"],
-            chunk_type=r["chunk_type"],
+            chunk_type=r["chunk_type"], flagged=r["flagged"], unscanned=r["unscanned"],
         )
         for r in rows
     ]

@@ -209,10 +209,12 @@
     // Allow/disallow testing manual linking of accounts
     "enable_manual_linking": false,
     // Passwords shorter than this value will be rejected as weak. Minimum 6, recommended 8 or more.
-    "minimum_password_length": 6,
+    // Step 11: 8 characters with letters AND digits. Set the same values in the hosted project
+    // (Dashboard > Authentication > Providers > Email). See SECURITY.md "Hosted Supabase settings".
+    "minimum_password_length": 8,
     // Passwords that do not meet the following requirements will be rejected as weak. Supported values
     // are: `letters_digits`, `lower_upper_letters_digits`, `lower_upper_letters_digits_symbols`
-    "password_requirements": "",
+    "password_requirements": "letters_digits",
 
     // Configure passkey sign-ins.
     // "passkey": {
@@ -258,6 +260,8 @@
       // addresses. If disabled, only the new email is required to confirm.
       "double_confirm_changes": true,
       // If enabled, users need to confirm their email address before signing in.
+      // LOCAL ONLY: off so tests and demos can sign up instantly. In the hosted project this MUST
+      // be ON (Dashboard > Authentication > Providers > Email > "Confirm email").
       "enable_confirmations": false,
       // If enabled, users will need to reauthenticate or have logged in recently to change their password.
       "secure_password_change": false,

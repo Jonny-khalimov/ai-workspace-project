@@ -43,6 +43,8 @@ class DocumentInfo:
     title: str
     team_id: UUID
     updated_at: datetime
+    flagged_chunks: int = 0  # Step 11: chunks Prompt Guard flagged
+    scan_done: bool = True  # False = not (fully) scanned yet
 
 
 @dataclass(frozen=True)
@@ -77,6 +79,8 @@ class ActionRecord:
     result: dict[str, Any] | None
     error: str | None
     created_at: datetime
+    # Step 11: set when the run that proposed this action read flagged / unscanned document text.
+    risk: dict[str, Any] | None = None
 
     def effective_status(self, now: datetime | None = None) -> ActionStatus:
         """A pending action past its expiry IS expired, even before anyone wrote that down."""
@@ -95,7 +99,7 @@ class RunRecord:
 
 _ACTION_COLUMNS = (
     "id, run_id, user_id, type, proposed_payload, final_payload, status, expires_at, decided_at, "
-    "executed_at, result, error, created_at"
+    "executed_at, result, error, created_at, risk"
 )
 
 
@@ -130,12 +134,17 @@ class AgentStore:
     async def documents(self, claims: Claims, team_ids: list[UUID], limit: int = 50) -> list[DocumentInfo]:
         async with user_connection(self.pool, claims) as conn:
             cur = await conn.execute(
-                "select id, title, team_id, updated_at from public.documents "
+                "select id, title, team_id, updated_at, injection_flagged_chunks, injection_scan_status "
+                "from public.documents "
                 "where status = 'ready' and team_id = any(%s) order by updated_at desc limit %s",
                 (team_ids, limit),
             )
             rows = await cur.fetchall()
-        return [DocumentInfo(id=r["id"], title=r["title"], team_id=r["team_id"], updated_at=r["updated_at"]) for r in rows]
+        return [
+            DocumentInfo(id=r["id"], title=r["title"], team_id=r["team_id"], updated_at=r["updated_at"],
+                         flagged_chunks=r["injection_flagged_chunks"], scan_done=r["injection_scan_status"] == "done")
+            for r in rows
+        ]
 
     async def history(self, claims: Claims, conversation_id: UUID, max_messages: int) -> list[HistoryMessage]:
         """Earlier turns for the agent. Agent results (report id, compare) are added as a short
@@ -208,13 +217,15 @@ class AgentStore:
     # ---- actions (audit log) -----------------------------------------------------------
 
     async def create_action(
-        self, *, action_id: UUID, run_id: UUID, user: UserInfo, type: ActionType, payload: dict[str, Any], ttl: timedelta
+        self, *, action_id: UUID, run_id: UUID, user: UserInfo, type: ActionType, payload: dict[str, Any], ttl: timedelta,
+        risk: dict[str, Any] | None = None,
     ) -> ActionRecord:
         async with service_connection(self.pool) as conn:
             await conn.execute(
-                "insert into public.agent_actions (id, run_id, org_id, user_id, type, proposed_payload, expires_at) "
-                "values (%s, %s, %s, %s, %s, %s, now() + %s) on conflict (id) do nothing",
-                (action_id, run_id, user.org_id, user.user_id, type, Jsonb(payload), ttl),
+                "insert into public.agent_actions (id, run_id, org_id, user_id, type, proposed_payload, expires_at, risk) "
+                "values (%s, %s, %s, %s, %s, %s, now() + %s, %s) on conflict (id) do nothing",
+                (action_id, run_id, user.org_id, user.user_id, type, Jsonb(payload), ttl,
+                 Jsonb(risk) if risk else None),
             )
             cur = await conn.execute(f"select {_ACTION_COLUMNS} from public.agent_actions where id = %s", (action_id,))
             row = await cur.fetchone()

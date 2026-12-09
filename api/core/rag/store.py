@@ -191,19 +191,24 @@ class PgChatStore:
             )
             return [ConversationOut(**r) for r in await cur.fetchall()]
 
-    async def list_messages(self, claims: Claims, conversation_id: UUID) -> list[MessageOut]:
+    async def list_messages(self, claims: Claims, conversation_id: UUID, limit: int = 500) -> list[MessageOut]:
+        """The conversation's messages in order; at most the LAST `limit` of them."""
         async with user_connection(self.pool, claims) as conn:
             cur = await conn.execute("select id from public.conversations where id = %s", (conversation_id,))
             if await cur.fetchone() is None:
                 raise ConversationNotFoundError(str(conversation_id))
             cur = await conn.execute(
                 """
-                select id, role, content, status, citations, model, cache_hit, feedback, metadata, created_at
-                from public.messages
-                where conversation_id = %s and role in ('user', 'assistant')
+                select * from (
+                  select id, role, content, status, citations, model, cache_hit, feedback, metadata, created_at
+                  from public.messages
+                  where conversation_id = %s and role in ('user', 'assistant')
+                  order by created_at desc, role asc
+                  limit %s
+                ) latest
                 order by created_at, role desc
                 """,
-                (conversation_id,),
+                (conversation_id, limit),
             )
             rows = await cur.fetchall()
         return [

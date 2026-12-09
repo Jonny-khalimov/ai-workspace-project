@@ -37,6 +37,8 @@ class Candidate:
     boosted: bool = False
     rerank: float | None = None  # 0-10
     rerank_reason: str | None = None
+    injection_flagged: bool = False  # Step 11: Prompt Guard flagged this chunk
+    injection_scanned: bool = True  # False = not scanned yet (or the guard was unavailable)
 
     @classmethod
     def from_row(cls, row: Mapping[str, Any]) -> "Candidate":
@@ -51,6 +53,8 @@ class Candidate:
             page_start=row["page_start"],
             page_end=row["page_end"],
             content_morphs=row.get("content_morphs") or "",
+            injection_flagged=bool(row.get("injection_flagged")),
+            injection_scanned=bool(row.get("injection_scanned", True)),
         )
 
 

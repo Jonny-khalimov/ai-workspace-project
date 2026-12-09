@@ -3,9 +3,6 @@ name = "api"
 version = "0.1.0"
 description = "AI Workspace backend (FastAPI)"
 readme = "README.md"
-authors = [
-    {  }
-]
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.165.1",
@@ -33,7 +30,10 @@ dependencies = [
 [dependency-groups]
 dev = [
     "httpx>=0.29.0",
+    "pip-audit>=2.10.1",
+    "pre-commit>=4.7.0",
     "pytest>=9.2.0",
+    "ruff>=0.17.6",
 ]
 
 [tool.pytest.ini_options]
@@ -49,3 +49,19 @@ markers = [
     "integration: needs the local Supabase stack (run `supabase start` first)",
     "live: calls real LLM APIs with the keys in .env (uses free-tier quota)",
 ]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+# Step 11: a focused set that pre-commit enforces: real errors (F, E9), likely bugs (B) and
+# security checks from Bandit (S). Style rules are left out on purpose.
+select = ["F", "E9", "B", "S"]
+ignore = [
+    "S101",  # `assert` is only used to narrow types (e.g. a row after INSERT ... RETURNING), never for access checks
+    "S608",  # SQL f-strings only insert our own constants (column lists, fixed table names); values are always %s parameters
+    "B008",  # FastAPI's Depends(...) in argument defaults is the framework's documented pattern
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106"]  # fake passwords / tokens in tests

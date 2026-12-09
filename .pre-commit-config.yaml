@@ -1,0 +1,51 @@
+# Step 11: checks that run on `git commit`, on the files you are committing.
+#
+# One-time setup (from the api/ folder; uses api/'s own virtualenv, nothing is installed globally):
+#   uv run pre-commit install
+# pre-commit finds this file at the repository root by itself. Run on every file by hand:
+#   uv run pre-commit run --all-files
+repos:
+  # Secret scanning: blocks a commit that contains an API key, token or private key.
+  # Uses the gitleaks already installed on this machine (brew install gitleaks) and scans only
+  # the STAGED changes (what you are about to commit), with our .gitleaks.toml.
+  - repo: local
+    hooks:
+      - id: gitleaks
+        name: gitleaks (staged changes)
+        entry: gitleaks git --pre-commit --staged --redact --no-banner --config .gitleaks.toml
+        language: system
+        pass_filenames: false
+
+  # Python: errors, likely bugs and Bandit security rules (config: api/pyproject.toml).
+  # Runs the ruff from api/'s own virtualenv, so it is the same version as `uv run ruff`.
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff (api)
+        entry: uv run --project api ruff check --config api/pyproject.toml
+        language: system
+        types: [python]
+        files: ^api/
+
+  # Basic hygiene.
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+        args: [--maxkb=2048]
+      - id: check-merge-conflict
+      - id: check-yaml
+      - id: check-toml
+      - id: detect-private-key
+      - id: end-of-file-fixer
+        exclude: ^(web/public/|api/tests/fixtures/)
+      - id: trailing-whitespace
+        exclude: ^(web/public/|api/tests/fixtures/)
+  - repo: local
+    hooks:
+      # .env files must never be committed (they are in .gitignore; this is the second lock).
+      - id: no-env-files
+        name: no .env files
+        entry: .env files must not be committed (use .env.example)
+        language: fail
+        files: (^|/)\.env(\.local)?$

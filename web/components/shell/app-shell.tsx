@@ -12,13 +12,16 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  ShieldCheck,
   Sparkles,
+  Trash2,
   Users,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 
+import { DeleteAccountDialog } from "@/components/privacy/delete-dialogs";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -208,6 +211,7 @@ function UserMenu() {
   const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
   const [emailMode, setEmailMode] = useState<AgentSettings | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const name = me.fullName || me.email || "?";
 
   // Step 10: show where agent emails go (local Mailpit inbox or real Resend delivery).
@@ -225,6 +229,7 @@ function UserMenu() {
   }
 
   return (
+    <>
     <DropdownMenu>
       <DropdownMenuTrigger
         render={<Button variant="ghost" size="sm" className="gap-2 px-2" aria-label={t("user.menu")} />}
@@ -270,7 +275,7 @@ function UserMenu() {
                 </span>
               </DropdownMenuLabel>
               {emailMode.mailpit_url && (
-                <DropdownMenuItem onClick={() => window.open(emailMode.mailpit_url ?? "", "_blank", "noopener")}>
+                <DropdownMenuItem onClick={() => window.open(emailMode.mailpit_url ?? "", "_blank", "noopener,noreferrer")}>
                   <Mail />
                   {t("agent.openMailpit")}
                 </DropdownMenuItem>
@@ -279,11 +284,22 @@ function UserMenu() {
           </>
         )}
         <DropdownMenuSeparator />
+        <DropdownMenuItem render={<Link href="/privacy" />}>
+          <ShieldCheck />
+          {t("privacy.title")}
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => setDeleting(true)} className="text-destructive">
+          <Trash2 />
+          {t("privacy.deleteAccount")}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => void logout()} disabled={loggingOut}>
           <LogOut />
           {loggingOut ? t("user.loggingOut") : t("user.logout")}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+    <DeleteAccountDialog open={deleting} onOpenChange={setDeleting} />
+    </>
   );
 }

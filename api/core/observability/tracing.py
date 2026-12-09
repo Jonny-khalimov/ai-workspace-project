@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from app.config import Settings
+from core.observability.request_context import get_request_id
+from core.security.pii import mask_value
 
 logger = logging.getLogger(__name__)
 
@@ -131,10 +133,11 @@ class _LangfuseSpan:
                     "retries": trace.retries,
                     "fallback_used": trace.fallback_used,
                     "attempted": trace.attempted,
-                    "errors": trace.errors,
+                    "errors": mask_value(trace.errors),
+                    "request_id": get_request_id(),  # the same id as in the API logs and error message
                 },
                 level="DEFAULT" if trace.ok else "ERROR",
-                status_message="; ".join(trace.errors)[:500] or None,
+                status_message=mask_value("; ".join(trace.errors)[:500]) or None,
             )
             self._observation.end()
         except Exception:  # noqa: BLE001  (tracing must never break a request)
@@ -181,7 +184,7 @@ class LangfuseTracer:
         finally:
             try:
                 observation.update(
-                    metadata=stage.metadata,
+                    metadata={**mask_value(stage.metadata), "request_id": get_request_id()},
                     level="ERROR" if error else "DEFAULT",
                     status_message=f"{type(error).__name__}" if error else None,
                 )

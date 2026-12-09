@@ -17,6 +17,7 @@ import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 from uuid import UUID, uuid4
@@ -33,10 +34,12 @@ from core.rag.prompt import (
     PromptSource,
     answer_token_budget,
     build_prompt,
+    detect_language,
     not_found_message,
     strip_citations,
     trim_history,
 )
+from core.security.canary import CanaryGuard, new_canary, safe_message
 from core.rag.store import AssistantRecord, ChatStore, MessageStatus, history_limit, make_title
 from core.retrieval.query import HistoryMessage
 from core.retrieval.search import QueryUnderstanding, SearchOptions, SearchResponse, SearchResult
@@ -56,6 +59,12 @@ AUTO_TITLE_PROMPT = (
     "다음 질문과 답변을 보고 대화 제목을 한국어로 짧게 지으세요. 20자 이내, 따옴표와 마침표 없이 "
     "제목만 쓰세요. 영어 질문이면 영어로 짓되 20자 이내로 쓰세요."
 )
+
+
+class SecurityEvents(Protocol):
+    """Where security events go (the Postgres security_events table in the API)."""
+
+    async def record(self, type_: str, claims: Claims, details: dict[str, Any]) -> None: ...
 
 
 class Searcher(Protocol):
@@ -157,6 +166,8 @@ def source_from_result(n: int, r: SearchResult) -> PromptSource:
         page_start=r.page_start,
         page_end=r.page_end,
         content=r.content,
+        flagged=r.injection_flagged,
+        unscanned=not r.injection_scanned,
     )
 
 
@@ -191,12 +202,14 @@ class AnswerService:
         store: ChatStore,
         cache: SemanticCache | None,
         config: AnswerConfig | None = None,
+        events: SecurityEvents | None = None,
     ) -> None:
         self.gateway = gateway
         self.searcher = searcher
         self.store = store
         self.cache = cache
         self.config = config or AnswerConfig()
+        self.events = events
 
     # ---- public API ----------------------------------------------------------------------
 
@@ -342,35 +355,62 @@ class AnswerService:
             turn.claims, list({r.document_id for r in search.results})
         ) if self.cache is not None else {}
 
-        # ---- prompt + token budget
+        # ---- prompt + token budget (+ a fresh random canary in the system prompt)
         sources = [source_from_result(i, r) for i, r in enumerate(search.results, start=1)]
+        canary = new_canary()
         built = build_prompt(
             turn.question, sources, history,
             budget_tokens=answer_token_budget(self.gateway.chains["answer"], cfg.budget_ratio),
             max_answer_tokens=cfg.max_tokens,
             min_source_chars=cfg.min_source_chars,
+            canary=canary,
         )
         p.sources = built.sources
         p.metadata.update(trimmed=built.report.as_dict(), sources=[str(s.chunk_id) for s in built.sources])
+        flagged = [s.n for s in built.sources if s.flagged]
+        if flagged:
+            p.metadata["flagged_sources"] = flagged
 
         yield ChatEvent("status", {"stage": "generating"})
         yield ChatEvent("sources", {"kind": "sources", "sources": [_source_json(s) for s in built.sources]})
 
-        # ---- stream the answer
+        # ---- stream the answer, through the canary filter
         t = time.perf_counter()
-        async for chunk in self.gateway.stream(
-            built.messages, task="answer", temperature=cfg.temperature, max_tokens=cfg.max_tokens
-        ):
-            p.model, p.provider = chunk.model, chunk.provider
-            if chunk.done:
-                p.tokens_in, p.tokens_out, p.cost_usd = chunk.tokens_in, chunk.tokens_out, chunk.estimated_cost_usd
-                p.metadata["fallback_used"] = chunk.fallback_used
-                continue
-            if not p.parts:
-                p.track("first_token", t)
-            p.parts.append(chunk.text)
-            yield ChatEvent("token", {"text": chunk.text})
+        guard = CanaryGuard(canary)
+        finished = False
+        try:
+            async with aclosing(self.gateway.stream(
+                built.messages, task="answer", temperature=cfg.temperature, max_tokens=cfg.max_tokens
+            )) as stream:
+                async for chunk in stream:
+                    p.model, p.provider = chunk.model, chunk.provider
+                    if chunk.done:
+                        p.tokens_in, p.tokens_out, p.cost_usd = chunk.tokens_in, chunk.tokens_out, chunk.estimated_cost_usd
+                        p.metadata["fallback_used"] = chunk.fallback_used
+                        continue
+                    if "first_token" not in p.timings:
+                        p.track("first_token", t)
+                    safe = guard.feed(chunk.text)
+                    if guard.tripped:
+                        break  # stop reading the model: the answer is blocked
+                    if safe:
+                        p.parts.append(safe)
+                        yield ChatEvent("token", {"text": safe})
+            finished = True
+        finally:
+            if not finished and not guard.tripped:
+                # Stopped mid-answer (Stop button / closed tab): the saved partial answer keeps
+                # any text that was still held back.
+                p.parts.append(guard.release())
+        tail = guard.flush()
+        if tail:
+            p.parts.append(tail)
+            yield ChatEvent("token", {"text": tail})
         p.track("generate", t)
+        if guard.tripped:
+            async for event in self._blocked(turn, p, len(guard.text)):
+                yield event
+            return
 
         result = process_citations("".join(p.parts), built.sources)
         yield self._citations_event(result)
@@ -397,6 +437,23 @@ class AnswerService:
                 )
             except Exception:  # noqa: BLE001  (a cache failure must never fail an answer)
                 logger.warning("answer_cache_store_failed", exc_info=True)
+
+    async def _blocked(self, turn: Turn, p: _Progress, answer_chars: int) -> AsyncIterator[ChatEvent]:
+        """The canary appeared: replace the answer with a safe message, log a security event."""
+        logger.warning("canary_leak conversation=%s model=%s", turn.conversation_id, p.model)
+        message = safe_message(detect_language(turn.question))
+        p.parts = [message]
+        p.sources = []
+        p.metadata["security"] = {"blocked": "canary_leak"}
+        if self.events is not None:
+            await self.events.record("canary_leak", turn.claims, {
+                "conversation_id": str(turn.conversation_id), "message_id": str(turn.assistant_message_id),
+                "model": p.model, "answer_chars": answer_chars, "flagged_sources": p.metadata.get("flagged_sources", []),
+            })
+        result = CitationResult(text=message, citations=[], mapping={}, invalid=[], uncited=False)
+        yield self._citations_event(result)  # the client replaces the streamed text with this
+        await self._save(turn, p, "complete", result)
+        yield self._done_event(p, "complete", cache_hit=False, uncited=False)
 
     async def _lookup(self, turn: Turn, u: QueryUnderstanding) -> tuple[CacheHit | None, LookupReport]:
         assert self.cache is not None and u.vector is not None and u.embedding_model is not None
@@ -526,4 +583,3 @@ class AnswerService:
             await self.store.add_assistant_message(turn.claims, turn.conversation_id, record)
         except Exception:  # noqa: BLE001
             logger.exception("answer_save_failed message=%s status=%s", turn.assistant_message_id, status)
-

@@ -20,6 +20,8 @@ export type ProcessingStage =
   | "indexing_keywords";
 /** Runs after the document is ready (keyword search already works). */
 export type EmbeddingStatus = "pending" | "embedding" | "done" | "partial" | "failed";
+/** Step 11: prompt-injection scan of the chunks. "pending" = not scanned yet (guard unavailable). */
+export type InjectionScanStatus = "pending" | "scanning" | "done";
 
 export type DocumentItem = {
   id: string;
@@ -39,6 +41,8 @@ export type DocumentItem = {
   embedding_error: string | null;
   uploaded_by_name: string | null;
   created_at: string;
+  injection_scan_status: InjectionScanStatus;
+  injection_flagged_chunks: number; // chunks that try to instruct the AI
 };
 
 export type Block = {
@@ -72,6 +76,9 @@ export type ChunkItem = {
   overlap_chars: number; // leading characters repeated from the previous chunk
   context: string | null; // tables: caption / sentence before the table (not part of content)
   search_terms: string | null; // Kiwi terms in the keyword index (content_morphs)
+  injection_score: number | null; // 0-1 from Prompt Guard; null = not scanned
+  injection_flagged: boolean;
+  injection_scan: "pending" | "done" | null;
 };
 
 export type DocumentPage = { items: DocumentItem[]; total: number; page: number; page_size: number };
@@ -117,6 +124,9 @@ export const reprocessDocument = (id: string) => api<DocumentItem>(`/documents/$
 
 /** Resume / retry embedding: only chunks without a vector are embedded. */
 export const embedDocument = (id: string) => api<DocumentItem>(`/documents/${id}/embed`, { method: "POST" });
+
+/** Re-run the injection scan for chunks that are still "pending". */
+export const scanDocument = (id: string) => api<DocumentItem>(`/documents/${id}/scan`, { method: "POST" });
 
 export const deleteDocument = (id: string) => api<void>(`/documents/${id}`, { method: "DELETE" });
 

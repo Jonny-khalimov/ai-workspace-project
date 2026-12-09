@@ -3,6 +3,7 @@
  * access token; the backend runs the query AS that user, so RLS decides what comes back.
  */
 
+import { readLocale, translate } from "@/lib/i18n";
 import { createClient } from "@/lib/supabase/client";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
@@ -19,14 +20,30 @@ export class ApiError extends Error {
   }
 }
 
-/** FastAPI errors: {"detail": "..."} or {"detail": {"message", "code"?, "document_id"?}}. */
-export function toApiError(status: number, body: unknown): ApiError {
-  const detail = (body as { detail?: unknown } | null)?.detail;
-  if (typeof detail === "string") return new ApiError(detail, status);
-  if (detail && typeof detail === "object" && "message" in detail) {
-    const d = detail as { message: string; code?: string; document_id?: string };
-    return new ApiError(d.message, status, d.code, d.document_id);
+type ErrorDetail = { message: string; code?: string; document_id?: string; retry_after?: number; request_id?: string };
+
+/** Step 11: errors every page can hit get a message in the user's language. */
+function friendlyMessage(status: number, d: ErrorDetail | null): string | null {
+  const locale = readLocale();
+  if (status === 429 || d?.code === "rate_limited") {
+    const seconds = Math.max(1, Math.round(d?.retry_after ?? 60));
+    return seconds > 120
+      ? translate(locale, "errors.rateLimitedLong", { minutes: Math.ceil(seconds / 60) })
+      : translate(locale, "errors.rateLimited", { seconds });
   }
+  if (status === 413 || d?.code === "body_too_large") return translate(locale, "errors.tooLarge");
+  if (d?.code === "internal_error") return translate(locale, "errors.internal", { id: d.request_id ?? "-" });
+  return null;
+}
+
+/** FastAPI errors: {"detail": "..."} or {"detail": {"message", "code"?, "document_id"?, "retry_after"?}}. */
+export function toApiError(status: number, body: unknown): ApiError {
+  const raw = (body as { detail?: unknown } | null)?.detail;
+  const detail = raw && typeof raw === "object" && "message" in raw ? (raw as ErrorDetail) : null;
+  const friendly = friendlyMessage(status, detail);
+  if (friendly) return new ApiError(friendly, status, detail?.code ?? (status === 429 ? "rate_limited" : undefined));
+  if (typeof raw === "string") return new ApiError(raw, status);
+  if (detail) return new ApiError(detail.message, status, detail.code, detail.document_id);
   return new ApiError(`Request failed (HTTP ${status})`, status);
 }
 

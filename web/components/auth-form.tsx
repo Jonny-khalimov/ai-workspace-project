@@ -22,7 +22,9 @@ type Mode = "login" | "signup";
 export function AuthForm({ mode }: { mode: Mode }) {
   const { t } = useI18n();
   const router = useRouter();
-  const invite = useSearchParams().get("invite");
+  const params = useSearchParams();
+  const invite = params.get("invite");
+  const deleted = params.get("deleted") === "1";
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -57,7 +59,8 @@ export function AuthForm({ mode }: { mode: Mode }) {
     setPending(false);
 
     if (error) {
-      setError(error.message);
+      // Supabase's password-policy error is English only: show ours in the user's language.
+      setError(error.code === "weak_password" ? t("auth.passwordRule") : error.message);
       return;
     }
     if (!data.session) {
@@ -87,14 +90,19 @@ export function AuthForm({ mode }: { mode: Mode }) {
               {!invite && <Field id="company_name" label={t("auth.company")} autoComplete="organization" />}
             </>
           )}
+          {deleted && <p className="rounded-md bg-muted p-2 text-sm">{t("auth.accountDeleted")}</p>}
           <Field id="email" label={t("auth.email")} type="email" autoComplete="email" />
           <Field
             id="password"
             label={t("auth.password")}
             type="password"
-            minLength={6}
+            minLength={mode === "signup" ? 8 : undefined}
+            // Same rule as Supabase Auth (supabase/config.jsonc): 8+ characters, letters and digits.
+            pattern={mode === "signup" ? "(?=.*[A-Za-z])(?=.*\\d).{8,}" : undefined}
+            title={mode === "signup" ? t("auth.passwordRule") : undefined}
             autoComplete={mode === "signup" ? "new-password" : "current-password"}
           />
+          {mode === "signup" && <p className="-mt-2 text-xs text-muted-foreground">{t("auth.passwordRule")}</p>}
           {error && <p className="text-sm text-destructive">{error}</p>}
           {info && <p className="text-sm text-muted-foreground">{info}</p>}
         </CardContent>
@@ -108,6 +116,9 @@ export function AuthForm({ mode }: { mode: Mode }) {
               {mode === "login" ? t("auth.signup") : t("auth.login")}
             </Link>
           </p>
+          <Link href="/privacy" className="text-xs text-muted-foreground underline">
+            {t("privacy.title")}
+          </Link>
         </CardFooter>
       </form>
     </Card>

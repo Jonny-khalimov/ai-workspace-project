@@ -23,8 +23,6 @@ OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 ZIP_MAGIC = b"PK\x03\x04"
 HWP_SIGNATURE = b"HWP Document File"
 
-# A ZIP whose files unpack to more than this is refused (protects against "zip bombs").
-MAX_UNZIPPED_BYTES = 300 * 1024 * 1024
 
 
 def detect_type(data: bytes) -> FileType | None:
@@ -70,10 +68,9 @@ def _is_hwp(data: bytes) -> bool:
 def _zip_type(data: bytes) -> FileType | None:
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            infos = zf.infolist()
-            if sum(i.file_size for i in infos) > MAX_UNZIPPED_BYTES:
-                raise UnsupportedFileError("This file unpacks to an unreasonably large size and was refused.")
-            names = {i.filename for i in infos}
+            # Only the central directory is read here; zip-bomb limits are checked by
+            # core.ingestion.safety.check_zip (at upload AND again before parsing).
+            names = {i.filename for i in zf.infolist()}
             if "word/document.xml" in names:
                 return "docx"
             if "xl/workbook.xml" in names:

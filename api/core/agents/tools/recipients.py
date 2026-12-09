@@ -15,6 +15,10 @@ _EMAIL = re.compile(r"^[^@\s<>,;\"']+@[^@\s<>,;\"']+\.[^@\s<>,;\"']+$")
 class RecipientError(ValueError):
     """A clear message for the user / model; lists the rejected addresses."""
 
+    def __init__(self, message: str, outside: list[str] | None = None) -> None:
+        super().__init__(message)
+        self.outside = outside or []  # addresses refused by the allowlist (for the security log)
+
 
 def normalize_email(address: str) -> str:
     return address.strip().strip("<>").strip().lower()
@@ -44,6 +48,7 @@ def check_recipients(
     if outside:
         raise RecipientError(
             f"허용되지 않은 받는 사람입니다: {', '.join(outside)}. 본인과 같은 조직의 구성원에게만 보낼 수 있습니다. "
-            "(Only you and members of your organization are allowed.)"
+            "(Only you and members of your organization are allowed.)",
+            outside,
         )
     return cleaned

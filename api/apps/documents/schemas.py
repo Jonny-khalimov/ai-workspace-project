@@ -12,12 +12,15 @@ type ProcessingStage = Literal[
 ]
 # Runs after the document is ready: pending -> embedding -> done | partial | failed.
 type EmbeddingStatus = Literal["pending", "embedding", "done", "partial", "failed"]
+# Step 11 prompt-injection scan: pending (not yet / guard unavailable) -> scanning -> done.
+type InjectionScanStatus = Literal["pending", "scanning", "done"]
 
 # Columns selected for DocumentOut (one place, so every query returns the same shape).
 DOCUMENT_COLUMNS = """
     d.id, d.org_id, d.team_id, d.title, d.file_type, d.file_size, d.mime_type, d.status,
     d.processing_stage, d.error_message, d.page_count, d.chunk_count, d.uploaded_by,
     d.embedding_status, d.embedded_chunks, d.embedding_error,
+    d.injection_scan_status, d.injection_flagged_chunks,
     p.full_name as uploaded_by_name, d.created_at, d.updated_at
 """
 DOCUMENT_FROM = "public.documents d left join public.profiles p on p.id = d.uploaded_by"
@@ -39,6 +42,8 @@ class DocumentOut(BaseModel):
     embedding_status: EmbeddingStatus
     embedded_chunks: int  # chunks that have a vector ("AI index 12/19")
     embedding_error: str | None
+    injection_scan_status: InjectionScanStatus
+    injection_flagged_chunks: int  # > 0 = show the ⚠️ badge
     uploaded_by: UUID | None
     uploaded_by_name: str | None
     created_at: datetime
@@ -63,6 +68,9 @@ class ChunkOut(BaseModel):
     overlap_chars: int  # leading characters repeated from the previous chunk
     context: str | None  # tables: caption / sentence before the table (not part of content)
     search_terms: str | None  # content_morphs: the Kiwi terms the keyword index uses (debug view)
+    injection_score: float | None  # Prompt Guard probability (0-1); None = not scanned
+    injection_flagged: bool
+    injection_scan: InjectionScanStatus
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> "ChunkOut":
@@ -74,6 +82,9 @@ class ChunkOut(BaseModel):
             overlap_chars=metadata.get("overlap_chars", 0),
             context=metadata.get("context"),
             search_terms=row.get("content_morphs"),
+            injection_score=metadata.get("injection_score"),
+            injection_flagged=bool(metadata.get("injection_flagged")),
+            injection_scan="done" if metadata.get("injection_scan") == "done" else "pending",
         )
 
 
