@@ -1,0 +1,22 @@
+# Step 14: what never goes into the API image.
+# Secrets
+.env
+.env.*
+!.env.example
+# Local environments and caches
+.venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage*.xml
+htmlcov/
+# Not needed at runtime: tests (and their generated fixtures), evaluation data and results, scripts
+tests/
+evals/
+scripts/
+# Docker files themselves
+Dockerfile
+.dockerignore

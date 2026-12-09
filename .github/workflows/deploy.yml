@@ -1,0 +1,146 @@
+# Step 14: CONTINUOUS DEPLOYMENT TEMPLATE, DISABLED.
+#
+# It never runs by itself: only "Run workflow" in the Actions tab (workflow_dispatch) starts it,
+# and even then every job is skipped until the repository VARIABLE `DEPLOY_ENABLED` is "true"
+# (Settings > Secrets and variables > Actions > Variables). Nothing is deployed today.
+#
+# What it shows (see DEPLOY.md):
+#   1. gate    : the commit must have a green CI run (deploy only what CI tested)
+#   2. migrate : `supabase db push` applies new SQL migrations to the cloud database
+#   3. api     : build api/Dockerfile and deploy it to Fly.io (api/fly.toml, see DEPLOY.md)
+#   4. web     : Vercel builds and deploys web/
+#   5. verify  : /health and /ready answer on the real URL
+#
+# Secrets it needs (Settings > Secrets and variables > Actions > Secrets; NOT set yet):
+#   SUPABASE_ACCESS_TOKEN   personal access token for the Supabase CLI
+#   SUPABASE_DB_PASSWORD    the cloud database password
+#   SUPABASE_PROJECT_REF    the project id (e.g. abcdefghijklmnop)
+#   FLY_API_TOKEN           deploy token for the Fly.io app (`fly tokens create deploy`)
+#   VERCEL_TOKEN            Vercel access token
+#   VERCEL_ORG_ID           Vercel team / user id
+#   VERCEL_PROJECT_ID       Vercel project id
+# Variables (not secret): DEPLOY_ENABLED, API_PUBLIC_URL (e.g. https://api.example.com)
+name: Deploy (template, disabled)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit SHA or branch to deploy (must have passed CI)"
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+# Never two deploys at once, and never cancel one halfway (a half-applied migration is worse).
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Gate (CI must be green for this commit)
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # read the CI runs of this commit
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Require a successful CI run on this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          conclusion=$(gh run list --workflow ci.yml --commit "${{ steps.sha.outputs.sha }}" \
+            --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
+          if [ "$conclusion" = "0" ]; then
+            echo "::error::No successful CI run for ${{ steps.sha.outputs.sha }}. Deploy only what CI tested."
+            exit 1
+          fi
+
+  migrate:
+    name: Database migrations (supabase db push)
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production # add required reviewers on this environment for a manual approval step
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.5.0
+      - name: Link the cloud project and push new migrations
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          supabase link --project-ref "${{ secrets.SUPABASE_PROJECT_REF }}"
+          supabase db push
+
+  api:
+    name: Deploy API (Fly.io)
+    needs: [gate, migrate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+      - uses: superfly/flyctl-actions/setup-flyctl@1.5
+      - name: Build api/Dockerfile on Fly's builder and roll out (runtime secrets are set in Fly, not here)
+        working-directory: api
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: flyctl deploy --remote-only --config fly.toml
+
+  web:
+    name: Deploy web (Vercel)
+    needs: [gate, api]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    defaults:
+      run:
+        working-directory: web
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Build and deploy with the Vercel CLI (env vars come from the Vercel project)
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          npx --yes vercel@latest pull --yes --environment=production --token="$VERCEL_TOKEN"
+          npx --yes vercel@latest build --prod --token="$VERCEL_TOKEN"
+          npx --yes vercel@latest deploy --prebuilt --prod --token="$VERCEL_TOKEN"
+
+  verify:
+    name: Post-deploy check
+    needs: [api, web]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Wait for /health, then require /ready (database, storage, LLM)
+        run: |
+          for i in $(seq 1 30); do
+            curl -sSf "${{ vars.API_PUBLIC_URL }}/health" && break
+            sleep 10 # a free host may be waking up from sleep
+          done
+          curl -sSf "${{ vars.API_PUBLIC_URL }}/ready"

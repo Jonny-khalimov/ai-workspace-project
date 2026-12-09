@@ -39,6 +39,12 @@ class Settings(BaseSettings):
     # false = one 제N조 per chunk (precise citations); true = merge tiny neighbouring articles.
     chunk_merge_small_articles: bool = False
 
+    # --- LLM mode (Step 14) ---
+    # real = Gemini / Groq / OpenRouter with the keys below. fake = the deterministic offline
+    # FakeProvider for every task (CI, E2E tests, offline development; needs no keys).
+    # Refused when ENVIRONMENT=production.
+    llm_mode: Literal["real", "fake"] = "real"
+
     # --- LLM providers. A provider is enabled only when its key is set. ---
     # SecretStr hides the value in repr/logs: printing settings shows '**********'.
     gemini_api_key: SecretStr | None = None
@@ -247,6 +253,8 @@ class Settings(BaseSettings):
 
 def production_problems(s: Settings) -> list[str]:
     problems: list[str] = []
+    if s.llm_mode == "fake":
+        problems.append("LLM_MODE=fake is for CI and tests only (answers would be fake)")
     if not s.supabase_publishable_key:
         problems.append("SUPABASE_PUBLISHABLE_KEY is missing")
     if "postgres:postgres@" in s.database_url or "127.0.0.1" in s.database_url or "localhost" in s.database_url:

@@ -1,0 +1,42 @@
+# Step 14: weekly dependency update PRs, GROUPED so a normal week brings one PR per ecosystem
+# instead of dozens. Security fixes still come as their own PRs right away (Dependabot alerts).
+version: 2
+updates:
+  - package-ecosystem: uv # reads api/pyproject.toml + api/uv.lock
+    directory: /api
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Asia/Seoul
+    open-pull-requests-limit: 5
+    groups:
+      python-minor-patch:
+        update-types: [minor, patch]
+    labels: [dependencies, backend]
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Asia/Seoul
+    open-pull-requests-limit: 5
+    groups:
+      npm-dev:
+        dependency-type: development
+        update-types: [minor, patch]
+      npm-prod-minor-patch:
+        dependency-type: production
+        update-types: [minor, patch]
+    labels: [dependencies, frontend]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Asia/Seoul
+    groups:
+      actions:
+        patterns: ["*"]
+    labels: [dependencies, ci]

@@ -3,7 +3,7 @@ name = "api"
 version = "0.1.0"
 description = "AI Workspace backend (FastAPI)"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.13"  # pinned: .python-version, Dockerfile and CI all use 3.12
 dependencies = [
     "fastapi>=0.165.1",
     "google-genai>=3.7.0",
@@ -35,15 +35,17 @@ dev = [
     "pip-audit>=2.10.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
     "pyyaml>=6.0.4",
     "ruff>=0.17.6",
 ]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-# Plain `uv run pytest` = fast offline tests only (no Supabase, no LLM quota).
+# Plain `uv run pytest` = fast offline tests only (no Supabase, no LLM quota, no slow tests).
 # A `-m ...` on the command line replaces this default (e.g. `uv run pytest -m live`).
-addopts = ["-m", "not integration and not live"]
+# CI runs `-m "not integration and not live"` (offline INCLUDING slow) and `-m integration` separately.
+addopts = ["-m", "not integration and not live and not slow"]
 filterwarnings = [
     # PyMuPDF's compiled bindings (SWIG) trigger this on import; harmless.
     "ignore:builtin type .* has no __module__ attribute:DeprecationWarning",
@@ -51,7 +53,21 @@ filterwarnings = [
 markers = [
     "integration: needs the local Supabase stack (run `supabase start` first)",
     "live: calls real LLM APIs with the keys in .env (uses free-tier quota)",
+    "slow: offline but takes more than ~1 s (child processes, a second Kiwi model); CI runs them",
 ]
+
+# Step 14: coverage (pytest-cov). `--cov` with no argument measures these packages.
+[tool.coverage.run]
+source = ["core", "apps", "app"]
+# The parser runs in child processes; without this their lines would count as "not covered".
+concurrency = ["thread", "multiprocessing"]
+parallel = true
+sigterm = true
+
+[tool.coverage.report]
+skip_empty = true
+# The CI gate for the shared AI core (`coverage report --include='core/*' --fail-under=...`) lives in
+# .github/workflows/ci.yml. Measured 85% offline on 2026-12-09; set a little below so it can't silently drop.
 
 [tool.ruff]
 line-length = 120

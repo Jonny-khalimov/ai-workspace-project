@@ -1,5 +1,9 @@
 # AI Workspace
 
+[![CI](https://github.com/amirshokhkhalimov-cmd/ai-workspace-project/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/amirshokhkhalimov-cmd/ai-workspace-project/actions/workflows/ci.yml)
+[![Security](https://github.com/amirshokhkhalimov-cmd/ai-workspace-project/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/amirshokhkhalimov-cmd/ai-workspace-project/actions/workflows/security.yml)
+[![CodeQL](https://github.com/amirshokhkhalimov-cmd/ai-workspace-project/actions/workflows/security.yml/badge.svg?branch=main&event=schedule)](https://github.com/amirshokhkhalimov-cmd/ai-workspace-project/security/code-scanning)
+
 A portfolio platform with a shared AI core and three products:
 
 1. **Document assistant**: RAG + agents over company documents (login required)
@@ -13,7 +17,7 @@ A portfolio platform with a shared AI core and three products:
 
 ## Run locally
 
-Requirements: Node 20+, uv, Docker, Supabase CLI.
+Requirements: Node 22 (`nvm use` reads `.nvmrc`), uv (Python 3.12 from `api/.python-version`), Docker, Supabase CLI.
 
 **Database + auth** (local Supabase in Docker, from the repo root):
 
@@ -45,15 +49,67 @@ npm run dev
 
 Open http://localhost:3000. The page should show "API connected".
 
-## Tests
+## Running tests
+
+The test pyramid: many fast **unit** tests, fewer **integration** tests (real database),
+a handful of **E2E** tests (real browser). CI runs all of them on every pull request
+(`.github/workflows/ci.yml`), without any secrets: the API uses **fake LLM mode** there.
+
+**1. Offline (unit) tests**: no Supabase, no API keys, about 20 s:
 
 ```bash
 cd api
-uv run pytest                  # fast offline tests (default: skips live + integration)
-uv run pytest -m integration   # needs `supabase start`
-uv run pytest -m live          # real LLM calls; uses free-tier quota (search test also needs Supabase)
-uv run pytest -m ""            # everything
+uv run pytest                              # fast default: skips integration, live and slow tests
+uv run pytest -m "not integration and not live" --cov --cov-report=term   # what CI runs (+ slow) with coverage
+uv run coverage report --include='core/*' --fail-under=83                 # the CI gate for the shared AI core
 ```
+
+**2. Integration tests**: real local Postgres/Auth/Storage, including the RLS audit:
+
+```bash
+supabase start
+supabase db reset                          # fresh database from supabase/migrations (deletes local data!)
+cd api && LLM_MODE=fake uv run pytest -m integration
+```
+
+**3. E2E tests (Playwright, Chromium)**: the real stack in fake LLM mode. Playwright starts the API
+(`LLM_MODE=fake`) and a production build of the web app itself; ports 3000 and 8000 must be free.
+
+```bash
+supabase start
+cd web
+npm run e2e:install          # once: downloads Chromium into web/node_modules (project-local)
+npm run e2e                  # builds the web app, starts API + web, runs web/e2e/*.spec.ts
+npm run e2e:report           # open the HTML report; failed tests have a screenshot and a trace
+```
+
+To debug with the Playwright UI, start the stack yourself and let Playwright reuse it:
+`./scripts/e2e-stack.sh` in one terminal, `cd web && E2E_REUSE_SERVERS=1 npm run e2e:ui` in another.
+
+**4. Smoke eval (retrieval quality gate)**: 15 reviewed questions, fake LLM mode, no keys (~10 s):
+
+```bash
+supabase start
+cd api && uv run python -m evals.run_eval --smoke --offline   # fails if hit@5 / MRR fall below configs/smoke_thresholds.yaml
+```
+
+Real models (uses free-tier quota): `uv run pytest -m live` and `uv run python -m evals.run_eval --smoke`.
+
+**Fake LLM mode** (`LLM_MODE=fake` in `api/.env` or the environment): every LLM call is answered by
+a deterministic offline provider (`api/core/llm/providers/fake.py`). Useful for offline development
+too. The API refuses to start with it when `ENVIRONMENT=production`.
+
+### Docker images
+
+```bash
+supabase start
+docker compose --env-file web/.env.local up --build   # production images of API + web, fake LLM mode
+docker compose down
+```
+
+See `docker-compose.yml` for details and [DEPLOY.md](DEPLOY.md) for the deployment guide (nothing is deployed yet).
+
+### More evaluations
 
 Quick search evaluation (needs Supabase, the 취업규칙 fixture uploaded, and LLM quota):
 

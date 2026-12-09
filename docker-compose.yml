@@ -1,0 +1,46 @@
+# Step 14: run the PRODUCTION IMAGES locally against the local Supabase (to test the images;
+# for development use `uvicorn --reload` and `npm run dev` instead, see README).
+#
+#   supabase start
+#   docker compose --env-file web/.env.local up --build     # API :8000 + web :3000
+#   docker compose down
+#
+# - `--env-file web/.env.local` provides the NEXT_PUBLIC_* values the web image is BUILT with.
+# - The API reads api/.env at runtime (not baked into the image), then the overrides below.
+# - LLM_MODE defaults to fake (no keys, no quota). Real models: `LLM_MODE=real docker compose ...`.
+# - network_mode: host = the containers use the host's 127.0.0.1, so they reach Supabase at the
+#   same URL the browser uses. That matters: Supabase signs tokens with issuer
+#   http://127.0.0.1:54321/auth/v1 and the API only accepts tokens whose issuer is SUPABASE_URL.
+#   Works on Linux and on Docker Desktop 4.34+ (Settings > Resources > Network > host networking).
+#   Ports 3000 and 8000 must be free.
+name: ai-workspace
+
+services:
+  api:
+    build: ./api
+    image: ai-workspace-api:local
+    network_mode: host
+    env_file:
+      - path: api/.env
+        required: false
+    environment:
+      ENVIRONMENT: local # the image defaults to production, which refuses local URLs (by design)
+      LLM_MODE: ${LLM_MODE:-fake}
+      PORT: "8000"
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./web
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-http://127.0.0.1:54321}
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:?run with --env-file web/.env.local}
+    image: ai-workspace-web:local
+    network_mode: host
+    environment:
+      PORT: "3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped

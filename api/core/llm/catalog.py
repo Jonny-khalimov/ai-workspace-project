@@ -121,6 +121,11 @@ MODEL_CATALOG: dict[str, ModelSpec] = {
         requests_per_day=14_400,
         tokens_per_day=500_000,
     ),
+    # --- Step 14: the offline FakeProvider (LLM_MODE=fake). No limits: it never calls a network.
+    # Context kept at 128K so prompt budgets behave like a real model's.
+    "fake-llm": ModelSpec(max_context_tokens=131_072, supports_json=True, supports_tools=True, supports_vision=True),
+    "fake-guard": ModelSpec(max_context_tokens=512, classifier=True),
+    "fake-embedding": ModelSpec(max_context_tokens=2048, supports_embeddings=True),
 }
 
 # Used for model IDs we have no entry for (e.g. a new OpenRouter model): be careful.

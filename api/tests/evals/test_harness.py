@@ -291,3 +291,16 @@ def test_answer_failure_causes() -> None:
     assert classify_answer(ITEM, {**ok, "answer": "Fifteen days [1]."}) == "wrong_language"
     assert classify_answer(ITEM, {**ok, "citations": []}) == "missing_citation"
     assert classify_answer(ITEM, {**ok, "sources": [], "judge": {"correctness": 0.0}}) == "retrieval_miss"
+
+
+def test_fake_llm_mode_gives_a_keyless_eval_gateway(tmp_path: Path) -> None:
+    """Step 14: `run_eval --smoke --offline` (CI) uses the FakeProvider: no keys, no cache files."""
+    from evals.cache import make_gateway
+
+    settings = Settings(_env_file=None, llm_mode="fake")  # type: ignore[call-arg]
+    gateway = make_gateway(settings, DiskCache(tmp_path), UsageLedger(tmp_path),
+                           chains={"rerank": ["gemini-3.5-flash-lite"]}, embedding_model="gemini-embedding-001")
+    assert list(gateway.providers) == ["fake"]
+    assert gateway.chains["rerank"][0].model == "fake-llm"
+    assert gateway.embedding is not None and gateway.embedding.model == "fake-embedding"
+    assert not any(tmp_path.iterdir())

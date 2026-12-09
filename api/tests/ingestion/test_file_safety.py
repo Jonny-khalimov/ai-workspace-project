@@ -213,6 +213,7 @@ def _encrypted_error() -> None:
     raise EncryptedDocumentError("This PDF is password-protected. Upload an unprotected copy.")
 
 
+@pytest.mark.slow  # Step 14: >1 s (second Kiwi model / child process); skipped by plain `pytest`
 def test_isolated_parse_is_killed_after_the_timeout() -> None:
     started = time.monotonic()
     with pytest.raises(ParseTimeoutError):
@@ -220,6 +221,7 @@ def test_isolated_parse_is_killed_after_the_timeout() -> None:
     assert time.monotonic() - started < 10
 
 
+@pytest.mark.slow  # Step 14: >1 s (second Kiwi model / child process); skipped by plain `pytest`
 def test_isolated_parse_is_stopped_over_the_memory_limit() -> None:
     with pytest.raises(ParseResourceError, match="too much memory"):
         run_isolated_blocking(_eat_memory, (), timeout_s=30, memory_mb=300)

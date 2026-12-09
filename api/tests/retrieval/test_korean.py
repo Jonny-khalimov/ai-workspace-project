@@ -60,6 +60,7 @@ def test_light_verbs_and_filler_nouns_dropped() -> None:
     assert "있" not in terms and "수" not in terms
 
 
+@pytest.mark.slow  # Step 14: >1 s (second Kiwi model / child process); skipped by plain `pytest`
 def test_user_dictionary_changes_kiwis_split(tmp_path: Path) -> None:
     plain = tmp_path / "empty.txt"
     plain.write_text("# nothing\n", encoding="utf-8")

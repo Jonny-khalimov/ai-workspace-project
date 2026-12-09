@@ -3,7 +3,8 @@
     uv run python -m evals.run_eval --config exp1_retrieval_methods.yaml --dry-run
     uv run python -m evals.run_eval --config exp1_retrieval_methods.yaml [--limit 20]
     uv run python -m evals.run_eval --config exp1_retrieval_methods.yaml --resume     # continue the latest run
-    uv run python -m evals.run_eval --smoke [--offline]                               # CI gate (Step 14)
+    uv run python -m evals.run_eval --smoke --offline    # CI gate (Step 14): fake LLM mode, no keys
+    uv run python -m evals.run_eval --smoke              # the same 15 items with the real models (quota)
 
 What a run does:
   1. loads the YAML config and the REVIEWED items of its dataset (--include-unreviewed for all),
@@ -21,6 +22,7 @@ import argparse
 import asyncio
 import json
 import logging
+import os
 import sys
 import time
 from datetime import datetime
@@ -243,7 +245,8 @@ def check_smoke(metrics: dict[str, Any], thresholds_file: Path) -> bool:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", help="YAML file in evals/configs/ (or a path)")
-    parser.add_argument("--smoke", action="store_true", help="CI smoke eval: configs/smoke.yaml + committed cache")
+    parser.add_argument("--smoke", action="store_true",
+                        help="CI smoke eval: configs/smoke.yaml (with --offline: fake LLM mode, no keys)")
     parser.add_argument("--offline", action="store_true", help="cache only; a cache miss is an error (no API calls)")
     parser.add_argument("--dry-run", action="store_true", help="print estimated calls per model vs. daily limits")
     parser.add_argument("--limit", type=int, help="only the first N items")
@@ -257,6 +260,13 @@ def main() -> None:
     if args.smoke:
         cfg = load_config(CONFIGS / "smoke.yaml")
         cache_root = SMOKE_CACHE_DIR
+        if args.offline:
+            # Step 14: CI has no API keys and no committed cache. The deterministic FakeProvider
+            # (LLM_MODE=fake) answers every call, so this gate checks the RETRIEVAL PIPELINE
+            # (parsing, chunking, Kiwi, hybrid search, fusion, rerank plumbing), not model quality.
+            os.environ["LLM_MODE"] = "fake"
+            get_settings.cache_clear()
+            print("smoke --offline: fake LLM mode (deterministic, no API calls)")
     elif args.config:
         cfg = load_config(args.config)
         cache_root = CACHE_DIR

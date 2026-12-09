@@ -52,6 +52,7 @@ from core.llm.errors import (
 from core.llm.limits import Clock, ModelState, RateLimiter, TokenBudget
 from core.llm.pricing import estimate_cost_usd
 from core.llm.quota import InMemoryQuota, PgQuota, QuotaStore, quota_day
+from core.llm.providers.fake import FAKE, FAKE_CHAT_MODEL, FAKE_EMBEDDING_MODEL, FAKE_GUARD_MODEL, FakeProvider
 from core.llm.providers.gemini import GeminiProvider
 from core.llm.providers.openai_compatible import OpenAICompatibleProvider
 from core.llm.types import (
@@ -167,6 +168,8 @@ class LLMGateway:
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "LLMGateway":
+        if settings.llm_mode == "fake":
+            return cls.fake(embedding_dim=settings.embedding_dim, tracer=create_tracer(settings))
         providers: dict[str, LLMProvider] = {}
         models: dict[str, list[str]] = {}
         disabled: list[str] = []
@@ -222,6 +225,24 @@ class LLMGateway:
             ),
             tracer=create_tracer(settings),
             disabled_providers=disabled,
+        )
+
+    @classmethod
+    def fake(cls, *, embedding_dim: int = 768, tracer: Tracer | None = None) -> "LLMGateway":
+        """LLM_MODE=fake (Step 14): every task, the guard and embeddings use the offline
+        FakeProvider. Same gateway code path (chains, limits, usage rows, tracing) as real mode."""
+        chat, guard, embedding = (ModelRef(FAKE, m, get_spec(m)) for m in (FAKE_CHAT_MODEL, FAKE_GUARD_MODEL,
+                                                                          FAKE_EMBEDDING_MODEL))
+        chains: dict[Task, list[ModelRef]] = {task: [chat] for task in TASKS}
+        chains["guard"] = [guard]
+        logger.warning("llm_fake_mode every LLM call is answered by the offline FakeProvider (not for production)")
+        return cls(
+            providers={FAKE: FakeProvider()},
+            chains=chains,
+            embedding=embedding,
+            embedding_dim=embedding_dim,
+            tracer=tracer,
+            disabled_providers=[GEMINI, GROQ, OPENROUTER],
         )
 
     def attach_database(

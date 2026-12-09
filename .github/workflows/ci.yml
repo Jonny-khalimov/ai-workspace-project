@@ -1,0 +1,215 @@
+# Step 14: continuous integration. Runs on every pull request and on every push to main.
+# No secrets anywhere: the API runs with LLM_MODE=fake (deterministic offline FakeProvider), the
+# database is a throw-away local Supabase in Docker, and Langfuse is off (no keys = no-op).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Least privilege: jobs can only READ the repository. Nothing here can push, comment or deploy.
+permissions:
+  contents: read
+
+# A newer push to the same branch / PR cancels the run that is still going (saves CI minutes).
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  LLM_MODE: fake
+  SUPABASE_CLI_VERSION: 3.5.0 # same as local (`supabase --version`)
+
+jobs:
+  backend:
+    name: Backend (ruff, offline tests, coverage)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: api
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+          cache-dependency-glob: api/uv.lock
+      - name: Install dependencies (exactly the lock file; Python from api/.python-version)
+        run: uv sync --locked
+      - name: Ruff
+        run: uv run ruff check .
+      - name: Offline tests (incl. slow) with coverage
+        run: uv run pytest -m "not integration and not live" --cov --cov-report=term --cov-report=xml
+      - name: Coverage gate for the shared AI core (core/)
+        # Measured 85% offline (2026-12-09). Fails if core/ drops below 83%.
+        run: uv run coverage report --include='core/*' --fail-under=83 --format=total
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: coverage-offline
+          path: api/coverage.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+  frontend:
+    name: Frontend (typecheck, lint, vitest, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - name: next build
+        run: npm run build
+        env:
+          # Public values only (they end up in the browser bundle). Placeholders: no backend is called.
+          NEXT_PUBLIC_API_URL: http://localhost:8000
+          NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_placeholder
+
+  integration-e2e:
+    name: Integration + E2E (local Supabase, fake LLM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+          cache-dependency-glob: api/uv.lock
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: supabase/setup-cli@v3
+        with:
+          version: ${{ env.SUPABASE_CLI_VERSION }}
+
+      - name: Start local Supabase (only the services the app uses)
+        run: supabase start -x studio,postgres-meta,imgproxy,realtime,edge-runtime,logflare,vector,supavisor
+      - name: Fresh database from the migrations
+        run: supabase db reset
+      - name: Export local Supabase settings (public local defaults, not secrets)
+        run: |
+          eval "$(supabase status -o env)"
+          {
+            echo "SUPABASE_URL=$API_URL"
+            echo "SUPABASE_PUBLISHABLE_KEY=$PUBLISHABLE_KEY"
+            echo "DATABASE_URL=$DB_URL"
+            echo "NEXT_PUBLIC_API_URL=http://localhost:8000"
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$PUBLISHABLE_KEY"
+          } >> "$GITHUB_ENV"
+
+      - name: Install API dependencies
+        working-directory: api
+        run: uv sync --locked
+      - name: Integration tests (RLS audit included)
+        working-directory: api
+        run: uv run pytest -m integration --cov --cov-report=term --cov-report=xml:coverage-integration.xml
+
+      - name: Install web dependencies + Chromium
+        working-directory: web
+        run: |
+          npm ci
+          npm run e2e:install -- --with-deps
+      - name: Build the web app
+        working-directory: web
+        run: npm run build
+      - name: Playwright E2E (starts the API in fake mode + `next start`)
+        working-directory: web
+        env:
+          E2E_SKIP_BUILD: "1"
+        run: npm run e2e
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            web/playwright-report/
+            web/test-results/
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: coverage-integration
+          path: api/coverage-integration.xml
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Stop Supabase
+        if: always()
+        run: supabase stop --no-backup
+
+  smoke-eval:
+    name: Smoke eval (retrieval, fake LLM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+          cache-dependency-glob: api/uv.lock
+      - uses: supabase/setup-cli@v3
+        with:
+          version: ${{ env.SUPABASE_CLI_VERSION }}
+      - name: Start local Supabase (database + auth only)
+        run: supabase start -x studio,postgres-meta,imgproxy,realtime,storage-api,mailpit,postgrest,edge-runtime,logflare,vector,supavisor
+      - name: Export local Supabase settings
+        run: |
+          eval "$(supabase status -o env)"
+          {
+            echo "SUPABASE_URL=$API_URL"
+            echo "SUPABASE_PUBLISHABLE_KEY=$PUBLISHABLE_KEY"
+            echo "DATABASE_URL=$DB_URL"
+          } >> "$GITHUB_ENV"
+      - working-directory: api
+        run: uv sync --locked
+      - name: run_eval --smoke --offline (fails if hit@5 / MRR drop below configs/smoke_thresholds.yaml)
+        working-directory: api
+        run: uv run python -m evals.run_eval --smoke --offline
+      - name: Stop Supabase
+        if: always()
+        run: supabase stop --no-backup
+
+  pre-commit:
+    name: pre-commit (all hooks, all files)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+          cache-dependency-glob: api/uv.lock
+      - name: Install gitleaks (pinned release, checksum verified)
+        run: |
+          curl -sSfL -o /tmp/gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tar.gz" | sha256sum --check
+          sudo tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks
+      - name: Install pre-commit (from api/'s lock file)
+        run: uv sync --locked --project api
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
+      - name: Run every hook on every file
+        run: uv run --project api pre-commit run --all-files --show-diff-on-failure

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Step 14: start the E2E stack by hand (API in FAKE LLM mode + production web build), for
+# debugging tests with `cd web && E2E_REUSE_SERVERS=1 npm run e2e:ui`.
+#
+#   ./scripts/e2e-stack.sh            # build the web app, then serve API :8000 + web :3000
+#   ./scripts/e2e-stack.sh --no-build # reuse the last `next build`
+#
+# You do NOT need this for a normal run: `cd web && npm run e2e` starts and stops both servers.
+# Needs: `supabase start` (local Supabase), uv, Node 22. Ctrl-C stops both servers.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+for port in 3000 8000; do
+  if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
+    echo "Port $port is busy. Stop whatever runs there (a dev server?) and try again." >&2
+    exit 1
+  fi
+done
+if ! supabase status >/dev/null 2>&1; then
+  echo "Local Supabase is not running: run \`supabase start\` in $ROOT first." >&2
+  exit 1
+fi
+
+(cd "$ROOT/api" && uv run python tests/fixtures/make_fixtures.py >/dev/null)
+if [[ "${1:-}" != "--no-build" ]]; then
+  (cd "$ROOT/web" && npm run build)
+fi
+
+pids=()
+cleanup() { kill "${pids[@]}" 2>/dev/null || true; }
+trap cleanup EXIT INT TERM
+
+(cd "$ROOT/api" && LLM_MODE=fake ENVIRONMENT=local exec uv run uvicorn app.main:app --host 127.0.0.1 --port 8000) &
+pids+=($!)
+(cd "$ROOT/web" && exec npm run start) &
+pids+=($!)
+
+echo "API (fake LLM mode): http://localhost:8000/health   Web: http://localhost:3000   (Ctrl-C to stop)"
+wait

@@ -56,7 +56,9 @@ from core.tokens import estimate_tokens
 
 EVALS = Path(__file__).resolve().parent
 CACHE_DIR = EVALS / ".cache"  # git-ignored: full experiments
-SMOKE_CACHE_DIR = EVALS / "cache_smoke"  # committed: lets CI run the smoke eval without API keys
+# `--smoke` (online, real models) caches here. CI does NOT use it: `--smoke --offline` runs in fake
+# LLM mode (Step 14), so this folder is git-ignored like .cache/.
+SMOKE_CACHE_DIR = EVALS / "cache_smoke"
 DAILY_CAP_RATIO = 0.95
 
 
@@ -383,6 +385,14 @@ EVAL_POLICY = GatewayPolicy(
 )
 
 
+def make_fake_gateway(settings: Settings) -> EvalGateway:
+    """Step 14: every task and the embeddings on the offline FakeProvider (LLM_MODE=fake).
+    No keys, no cache, no network: what CI uses for the smoke eval."""
+    fake = LLMGateway.fake(embedding_dim=settings.embedding_dim)
+    return EvalGateway(providers=fake.providers, chains=fake.chains, embedding=fake.embedding,
+                       embedding_dim=fake.embedding_dim, policy=EVAL_POLICY)
+
+
 def make_gateway(
     settings: Settings,
     cache: DiskCache,
@@ -394,7 +404,10 @@ def make_gateway(
 ) -> EvalGateway:
     """An eval gateway. `chains` overrides task chains with explicit model lists, e.g.
     {"answer": ["openai/gpt-oss-120b"], "json": ["gemini-3.5-flash-lite"]}; other tasks keep the
-    app's chains from .env. Offline mode needs no API keys (everything must be cached)."""
+    app's chains from .env. Offline mode needs no API keys (everything must be cached).
+    LLM_MODE=fake: the FakeProvider answers everything (`chains` and `embedding_model` are ignored)."""
+    if settings.llm_mode == "fake":
+        return make_fake_gateway(settings)
     gemini_key = settings.gemini_api_key.get_secret_value() if settings.gemini_api_key else "offline"
     groq_key = settings.groq_api_key.get_secret_value() if settings.groq_api_key else "offline"
     if not offline and not settings.gemini_api_key:
