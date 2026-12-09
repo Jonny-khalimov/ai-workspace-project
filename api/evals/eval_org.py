@@ -51,6 +51,12 @@ def _is_local(settings: Settings) -> bool:
     )
 
 
+def random_password() -> str:
+    """A random password nobody needs (the runner uses the user's id as RLS claims). Supabase Auth
+    requires a letter AND a digit: token_urlsafe alone has no digit ~0.4% of the time (flaky CI)."""
+    return f"Ev{secrets.token_urlsafe(24)}7"
+
+
 async def create_eval_org(pool: DbPool, settings: Settings, label: str) -> EvalOrg:
     if not _is_local(settings):
         raise SystemExit("Evaluation runs only against the LOCAL Supabase stack (SUPABASE_URL/DATABASE_URL).")
@@ -59,8 +65,7 @@ async def create_eval_org(pool: DbPool, settings: Settings, label: str) -> EvalO
         response = await client.post(
             f"{settings.supabase_url}/auth/v1/signup",
             headers={"apikey": settings.supabase_publishable_key},
-            # A random password nobody needs: the runner uses the user's id as RLS claims.
-            json={"email": email, "password": secrets.token_urlsafe(24),
+            json={"email": email, "password": random_password(),
                   "data": {"full_name": "Eval Runner", "company_name": f"{ORG_PREFIX}(주)한빛테크 {label}"[:100]}},
         )
     if response.status_code >= 400:
