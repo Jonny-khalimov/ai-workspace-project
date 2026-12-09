@@ -22,3 +22,8 @@ Thumbs.db
 
 # Local-only test credentials (Step 10 browser checks)
 demo-data/local-test-account.md
+
+# Step 12 evaluation: the full LLM/embedding disk cache stays local (regenerable, large).
+# api/evals/cache_smoke/ IS committed (CI runs the smoke eval offline from it).
+api/evals/.cache/
+api/evals/results/*_smoke/

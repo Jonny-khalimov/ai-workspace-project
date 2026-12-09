@@ -1,0 +1,13 @@
+name: exp5_query_rewrite
+description: "Query rewriting: automatic (the app's rule), always off, always on. Hybrid search, no rerank."
+mode: retrieval
+defaults:
+  search: {mode: hybrid, rerank: false}
+  models: {fast: [qwen/qwen3.8-27b, gemini-3.5-flash-lite], rerank: [gemini-3.5-flash-lite]}
+runs:
+  - name: rewrite_auto
+    search: {rewrite: auto}
+  - name: rewrite_off
+    search: {rewrite: "off"}
+  - name: rewrite_on
+    search: {rewrite: "on"}

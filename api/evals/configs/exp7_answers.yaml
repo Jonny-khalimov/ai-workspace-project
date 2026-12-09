@@ -1,0 +1,17 @@
+name: exp7_answers
+description: "Full pipeline answers with the chosen retrieval settings (filled in after exp1-5): answer model comparison, judged by a third model."
+mode: answer
+defaults:
+  search: {mode: hybrid, rerank: true, rewrite: auto}
+  models:
+    fast: [qwen/qwen3.8-27b, gemini-3.5-flash-lite]
+    rerank: [gemini-3.5-flash-lite]
+    judge: [gemini-3.1-flash-lite, qwen/qwen3.8-27b]
+runs:
+  - name: flash_lite
+    models: {answer: [gemini-3.5-flash-lite]}
+  - name: gpt_oss
+    models: {answer: [openai/gpt-oss-120b]}
+  - name: flash_38_subset
+    models: {answer: [gemini-3.8-flash]}
+    limit: 20  # 20 requests/day on the free tier

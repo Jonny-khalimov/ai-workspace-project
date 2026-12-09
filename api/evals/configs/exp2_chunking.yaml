@@ -1,0 +1,14 @@
+name: exp2_chunking
+description: "Chunking: one article per chunk vs merging small articles; target 400 / 600 / 900 chars. Hybrid search, no rerank."
+mode: retrieval
+defaults:
+  search: {mode: hybrid, rerank: false, rewrite: auto}
+  models: {fast: [qwen/qwen3.8-27b, gemini-3.5-flash-lite], rerank: [gemini-3.5-flash-lite]}
+runs:
+  - name: split_600
+  - name: merged_600
+    ingestion: {merge_small_articles: true}
+  - name: split_400
+    ingestion: {chunk_target_chars: 400}
+  - name: split_900
+    ingestion: {chunk_target_chars: 900}

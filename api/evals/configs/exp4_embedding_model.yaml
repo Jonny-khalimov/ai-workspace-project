@@ -1,0 +1,15 @@
+name: exp4_embedding_model
+description: "Embedding model: gemini-embedding-001 vs gemini-embedding-2, both 768 dims (same vector(768) column, separate eval teams). No rerank."
+mode: retrieval
+defaults:
+  search: {mode: hybrid, rerank: false, rewrite: auto}
+  models: {fast: [qwen/qwen3.8-27b, gemini-3.5-flash-lite], rerank: [gemini-3.5-flash-lite]}
+runs:
+  - name: emb001_vector
+    search: {mode: vector}
+  - name: emb2_vector
+    ingestion: {embedding_model: gemini-embedding-2}
+    search: {mode: vector}
+  - name: emb001_hybrid
+  - name: emb2_hybrid
+    ingestion: {embedding_model: gemini-embedding-2}

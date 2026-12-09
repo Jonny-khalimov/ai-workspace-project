@@ -1,0 +1,9 @@
+name: exp6_threshold_sweep
+description: "Relevance threshold sweep (2-6). Same ingestion, search and models as exp1 hybrid_rerank, so every call is a cache hit: zero new API calls."
+mode: retrieval
+thresholds: [2, 3, 4, 5, 6]
+defaults:
+  search: {mode: hybrid, rerank: true, rewrite: auto}
+  models: {fast: [qwen/qwen3.8-27b, gemini-3.5-flash-lite], rerank: [gemini-3.5-flash-lite]}
+runs:
+  - name: hybrid_rerank

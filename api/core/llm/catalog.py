@@ -3,16 +3,17 @@
 Adding a model = add one entry here (or rely on the conservative default) and
 put its ID in the env var.
 
-Free-tier limits from AI Studio, checked 2026-12-06. Google may change them.
+Free-tier limits from AI Studio, checked 2026-12-06 (updated 2026-12-09). Google may change them.
   CONFIRMED (AI Studio table):
     gemini-3.8-flash       RPM 5    TPM 250,000  RPD 20
-    gemini-3.5-flash-lite  RPM 15   TPM 250,000
+    gemini-3.5-flash-lite  RPM 15   TPM 250,000  RPD 500
     gemini-3.1-flash-lite  RPM 15   TPM 250,000
     gemini-embedding-001   RPM 100  TPM 30,000
+    gemini-embedding-2     RPM 100  TPM 30,000   (listed as "Gemini Embedding 2")
   GUESSES (blank in AI Studio; conservative, adjust when known):
-    gemini-3.5-flash-lite  RPD 200
     gemini-3.1-flash-lite  RPD 200
     gemini-embedding-001   RPD 1000
+    gemini-embedding-2     RPD 1000 (same as gemini-embedding-001)
 Groq limits: Groq docs + the `x-ratelimit-limit-*` headers our key receives
   (RPM 30, TPM 8,000, RPD 1,000, 200K tokens/day).
 Context windows: the provider's model-list API.
@@ -55,7 +56,7 @@ MODEL_CATALOG: dict[str, ModelSpec] = {
         supports_vision=True,
         rpm=15,
         tokens_per_minute=250_000,
-        requests_per_day=200,  # GUESS
+        requests_per_day=500,
     ),
     "gemini-3.1-flash-lite": ModelSpec(
         max_context_tokens=1_048_576,
@@ -72,6 +73,15 @@ MODEL_CATALOG: dict[str, ModelSpec] = {
         rpm=100,
         tokens_per_minute=30_000,
         requests_per_day=1000,  # GUESS
+    ),
+    # Step 12: compared against gemini-embedding-001 in the evaluation (768 dims, like 001).
+    # Context window: kept at 001's 2,048 tokens to be safe (our chunks are far smaller).
+    "gemini-embedding-2": ModelSpec(
+        max_context_tokens=2048,
+        supports_embeddings=True,
+        rpm=100,
+        tokens_per_minute=30_000,
+        requests_per_day=1000,  # GUESS (same as gemini-embedding-001)
     ),
     # --- Groq (OpenAI-compatible) ---
     "openai/gpt-oss-120b": ModelSpec(

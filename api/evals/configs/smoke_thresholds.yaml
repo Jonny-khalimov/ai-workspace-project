@@ -1,0 +1,5 @@
+# run_eval.py --smoke exits with code 1 if a metric is below its minimum (or any item errors).
+# Set a little below the measured values, so only real regressions fail CI.
+min:
+  hit@5: 0.85
+  mrr: 0.70

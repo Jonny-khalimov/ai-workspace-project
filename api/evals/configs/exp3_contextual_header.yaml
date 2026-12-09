@@ -1,0 +1,15 @@
+name: exp3_contextual_header
+description: "Contextual chunk header: embedding text with vs without '[title > chapter > article]'. Vector-only shows the embedding effect directly; hybrid is the real setting. No rerank."
+mode: retrieval
+defaults:
+  search: {mode: hybrid, rerank: false, rewrite: auto}
+  models: {fast: [qwen/qwen3.8-27b, gemini-3.5-flash-lite], rerank: [gemini-3.5-flash-lite]}
+runs:
+  - name: header_on_vector
+    search: {mode: vector}
+  - name: header_off_vector
+    ingestion: {contextual_header: false}
+    search: {mode: vector}
+  - name: header_on_hybrid
+  - name: header_off_hybrid
+    ingestion: {contextual_header: false}

@@ -1,0 +1,53 @@
+{
+  "company": "(주)한빛테크 (fictional)",
+  "documents": [
+    {
+      "title": "취업규칙",
+      "file": "취업규칙_2025.pdf",
+      "type": "pdf",
+      "about": "Company rules, version in force from 2025-01-01 (v1)."
+    },
+    {
+      "title": "취업규칙 (2026년 개정)",
+      "file": "취업규칙_2026_개정.docx",
+      "type": "docx",
+      "about": "Revised company rules from 2026-03-01 (v2): 연차 16일, 출산휴가 20일, 제14조 removed, 제16조 재택근무 added."
+    },
+    {
+      "title": "경비 처리 규정",
+      "file": "경비처리규정.hwpx",
+      "type": "hwpx",
+      "about": "Expense rules with an amount table by job level (제4조)."
+    },
+    {
+      "title": "정보보안 정책",
+      "file": "정보보안정책.pdf",
+      "type": "pdf",
+      "about": "Information security policy: passwords, VPN, USB, generative AI, training."
+    },
+    {
+      "title": "복리후생 안내",
+      "file": "복리후생안내.xlsx",
+      "type": "xlsx",
+      "about": "Benefits workbook: one sheet per table (복지포인트, 경조금, 건강검진, 기타 지원)."
+    },
+    {
+      "title": "신입사원 온보딩 가이드",
+      "file": "신입사원_온보딩_가이드.docx",
+      "type": "docx",
+      "about": "Onboarding guide with numbered headings and lists (no 제N조)."
+    },
+    {
+      "title": "재택근무 운영 지침",
+      "file": "재택근무_운영지침.hwpx",
+      "type": "hwpx",
+      "about": "Remote-work guideline under 취업규칙 (2026년 개정) 제16조."
+    },
+    {
+      "title": "보도자료 (한국형발사체 명칭)",
+      "file": "보도자료_발사체.hwp",
+      "type": "hwp",
+      "about": "REAL public press release (tests/fixtures/sample.hwp), unrelated: a distractor."
+    }
+  ]
+}
