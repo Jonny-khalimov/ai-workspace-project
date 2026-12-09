@@ -16,6 +16,7 @@ from psycopg.types.json import Jsonb
 from apps.documents.embedding import Connect
 from core.db import DbPool
 from core.llm.gateway import LLMGateway
+from core.observability.usage import usage_scope
 from core.security.events import record_security_event
 from core.security.guard import GuardConfig, GuardScanner
 
@@ -23,6 +24,20 @@ logger = logging.getLogger(__name__)
 
 
 async def scan_document(
+    document_id: UUID,
+    connect: Connect,
+    gateway: LLMGateway,
+    config: GuardConfig,
+    pool: DbPool,
+    *,
+    only_pending: bool = False,
+) -> None:
+    """Scan (or rescan) the chunks (LLM usage is attributed to this document)."""
+    with usage_scope(document_id=document_id):
+        await _scan_document(document_id, connect, gateway, config, pool, only_pending=only_pending)
+
+
+async def _scan_document(
     document_id: UUID,
     connect: Connect,
     gateway: LLMGateway,

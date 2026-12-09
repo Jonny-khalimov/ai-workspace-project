@@ -7,6 +7,11 @@ For each call it:
   3. calls the model with a timeout, retrying temporary errors with backoff,
   4. falls back to the next model if this one keeps failing,
   5. records usage, cost, a structured log line and a trace.
+
+Step 13: every model ATTEMPT also becomes one llm_calls row (queued, written in batches by
+UsageRecorder, never slowing the call), and daily quota counters live in PostgreSQL (PgQuota) so
+they survive restarts and are shared by all processes. Both are attached with attach_database();
+without it (tests, offline tools) they stay in memory.
 """
 
 import asyncio
@@ -44,8 +49,9 @@ from core.llm.errors import (
     RateLimitedError,
     TransientError,
 )
-from core.llm.limits import Clock, DailyUsage, ModelState, RateLimiter, TokenBudget, quota_today
+from core.llm.limits import Clock, ModelState, RateLimiter, TokenBudget
 from core.llm.pricing import estimate_cost_usd
+from core.llm.quota import InMemoryQuota, PgQuota, QuotaStore, quota_day
 from core.llm.providers.gemini import GeminiProvider
 from core.llm.providers.openai_compatible import OpenAICompatibleProvider
 from core.llm.types import (
@@ -62,7 +68,18 @@ from core.llm.types import (
     ToolResponse,
     ToolSpec,
 )
+from core.db import DbPool
+from core.observability.prometheus import observe_llm_call
+from core.observability.request_context import get_request_id
 from core.observability.tracing import CallTrace, NoopTracer, Tracer, TraceSpan, create_tracer
+from core.observability.usage import (
+    NullUsageSink,
+    PgUsageWriter,
+    UsageRecord,
+    UsageRecorder,
+    UsageSink,
+    current_usage,
+)
 from core.tokens import estimate_tokens
 
 logger = logging.getLogger("core.llm")
@@ -122,7 +139,9 @@ class LLMGateway:
         disabled_providers: Sequence[str] = (),
         clock: Clock = time.monotonic,
         sleep: Sleep = asyncio.sleep,
-        today: Callable[[], date] = quota_today,
+        today: Callable[[str], date] = quota_day,
+        quota: QuotaStore | None = None,
+        usage_sink: UsageSink | None = None,
     ) -> None:
         validate_chains(chains, list(providers))
         self.providers = dict(providers)
@@ -134,7 +153,9 @@ class LLMGateway:
         self.disabled_providers = list(disabled_providers)
         self._clock = clock
         self._sleep = sleep
-        self._today = today
+        self._today = today  # provider -> today's date in that provider's quota-reset timezone
+        self.quota: QuotaStore = quota or InMemoryQuota()
+        self.usage_sink: UsageSink = usage_sink or NullUsageSink()
         self._states: dict[str, ModelState] = {}
         self._backoff = wait_exponential_jitter(
             initial=self.policy.backoff_initial_s,
@@ -203,7 +224,25 @@ class LLMGateway:
             disabled_providers=disabled,
         )
 
+    def attach_database(
+        self,
+        pool: DbPool,
+        *,
+        usage_batch_size: int = 50,
+        usage_flush_interval_s: float = 2.0,
+        quota_cache_s: float = 3.0,
+    ) -> None:
+        """Persist usage rows (llm_calls) and share daily quota counters through PostgreSQL.
+        Called by the API at startup and by scripts that make real LLM calls."""
+        self.quota = PgQuota(pool, cache_ttl_s=quota_cache_s)
+        self.usage_sink = UsageRecorder(
+            PgUsageWriter(pool), batch_size=usage_batch_size, flush_interval_s=usage_flush_interval_s
+        )
+
     async def aclose(self) -> None:
+        """Flush queued usage rows and quota deltas BEFORE the pool closes, then the rest."""
+        await self.usage_sink.aclose()
+        await self.quota.aclose()
         self.tracer.flush()
         for provider in self.providers.values():
             await provider.aclose()
@@ -369,11 +408,13 @@ class LLMGateway:
 
         fallback = ref.key != self.chains[task][0].key
         tokens_in = tokens_out = 0
+        streamed: list[str] = []
         try:
             piece: Completion | None = first
             while piece is not None:
                 tokens_in, tokens_out = max(tokens_in, piece.tokens_in), max(tokens_out, piece.tokens_out)
                 if piece.text:
+                    streamed.append(piece.text)
                     yield StreamChunk(text=piece.text, provider=ref.provider, model=ref.model, fallback_used=fallback)
                 try:
                     async with asyncio.timeout(self.policy.timeout_s):  # idle timeout between pieces
@@ -384,10 +425,29 @@ class LLMGateway:
             err = ProviderTimeoutError(
                 f"stream stalled (no text for {self.policy.timeout_s:.0f}s)", provider=ref.provider, model=ref.model
             )
+            self._record_attempt(trace, ref, "timeout", fallback=fallback, error=err)
             self._finish(trace, span, started, error=err)
             raise err from exc
         except LLMError as err:
+            self._record_attempt(trace, ref, "error", fallback=fallback, error=err)
             self._finish(trace, span, started, error=err)
+            raise
+        except (GeneratorExit, asyncio.CancelledError):
+            # The user pressed Stop (the consumer closed us or the task was cancelled). The
+            # provider still generated (and would bill) the text so far: record it as "stopped"
+            # with ESTIMATED tokens, and end the trace properly instead of leaving it open.
+            est_in = max(tokens_in, needs.prompt_tokens)
+            est_out = max(tokens_out, estimate_tokens("".join(streamed)))
+            self._record_tokens(ref, est_in + est_out, booked=needs.prompt_tokens)
+            trace.stopped = True
+            trace.provider, trace.model, trace.fallback_used = ref.provider, ref.model, fallback
+            trace.tokens_in, trace.tokens_out = est_in, est_out
+            trace.estimated_cost_usd = estimate_cost_usd(ref.model, est_in, est_out)
+            self._record_attempt(
+                trace, ref, "stopped", fallback=fallback, tokens_in=est_in, tokens_out=est_out,
+                cost=trace.estimated_cost_usd, metadata={"tokens_estimated": True},
+            )
+            self._finish(trace, span, started)
             raise
         finally:
             await _aclose(iterator)
@@ -425,6 +485,7 @@ class LLMGateway:
         try:
             for batch in self.embed_batches(texts):
                 batch_tokens = sum(estimate_tokens(t) for t in batch)
+                await self.quota.refresh(ref.provider, ref.model, self._today(ref.provider))
                 skip = self._skip_reason(ref, Needs())
                 if skip:
                     raise EmbeddingError(
@@ -492,7 +553,7 @@ class LLMGateway:
         models = []
         for key, ref in refs.items():
             state = self._state(ref)
-            usage = state.usage_for(self._today())
+            usage = self.quota.usage(ref.provider, ref.model, self._today(ref.provider))
             if state.cooldown_until > now:
                 health = "cooldown"
             elif state.circuit_open_until > now:
@@ -591,7 +652,6 @@ class LLMGateway:
         if ref.key not in self._states:
             self._states[ref.key] = ModelState(
                 limiter=RateLimiter(ref.spec.rpm, self._clock),
-                usage=DailyUsage(day=self._today()),
                 token_budget=TokenBudget(ref.spec.tokens_per_minute, self._clock),
             )
         return self._states[ref.key]
@@ -613,7 +673,7 @@ class LLMGateway:
             return f"cooldown after 429, {state.cooldown_until - now:.0f}s left"
         if state.circuit_open_until > now:
             return f"circuit open after repeated errors, {state.circuit_open_until - now:.0f}s left"
-        usage = state.usage_for(self._today())
+        usage = self.quota.usage(ref.provider, ref.model, self._today(ref.provider))  # cached, no I/O
         ratio = self.policy.daily_cap_ratio
         if spec.requests_per_day and usage.requests >= math.floor(spec.requests_per_day * ratio):
             return f"daily request cap ({usage.requests}/{spec.requests_per_day})"
@@ -640,6 +700,8 @@ class LLMGateway:
         for ref in self.chains[task]:
             if self._clock() >= deadline:
                 raise AllProvidersBusyError(task, self.policy.request_deadline_s, reasons)
+            # Persistent daily counters: a DB round trip only when the few-second cache is stale.
+            await self.quota.refresh(ref.provider, ref.model, self._today(ref.provider))
             skip = self._skip_reason(ref, needs)
             if skip:
                 reasons.append(f"{ref.key} skipped: {skip}")
@@ -702,7 +764,9 @@ class LLMGateway:
             attempt_s = min(per_call_s, remaining())
             if attempt_s <= 0:
                 raise ProviderTimeoutError("request deadline reached", provider=ref.provider, model=ref.model)
-            state.usage_for(self._today()).requests += 1
+            self.quota.add(ref.provider, ref.model, self._today(ref.provider), requests=1)
+            trace.attempts += 1
+            trace.attempt_started = self._clock()
             try:
                 async with asyncio.timeout(attempt_s):
                     result = await call()
@@ -710,9 +774,12 @@ class LLMGateway:
                 err = ProviderTimeoutError(f"no answer within {attempt_s:.1f}s", provider=ref.provider, model=ref.model)
                 if attempt_s >= per_call_s:  # only blame the model if it had its full time
                     self._on_failure(state, err)
+                self._record_attempt(trace, ref, "timeout", error=err)
                 raise err from exc
             except ProviderError as err:
                 self._on_failure(state, err)
+                self._record_attempt(trace, ref, "rate_limited" if isinstance(err, RateLimitedError) else "error",
+                                     error=err)
                 raise
             state.consecutive_failures = 0
             state.successes_total += 1
@@ -766,9 +833,8 @@ class LLMGateway:
 
     def _record_tokens(self, ref: ModelRef, tokens: int, booked: int = 0) -> None:
         """Add real usage to today's counter; book any tokens above the estimate in the TPM window."""
-        state = self._state(ref)
-        state.usage_for(self._today()).tokens += tokens
-        state.token_budget.add(tokens - booked)
+        self.quota.add(ref.provider, ref.model, self._today(ref.provider), tokens=tokens)
+        self._state(ref).token_budget.add(tokens - booked)
 
     def _make_response(self, completion: Completion, ref: ModelRef, task: str, started: float) -> LLMResponse:
         chain = self.chains.get(task)  # type: ignore[call-overload]
@@ -782,6 +848,49 @@ class LLMGateway:
             estimated_cost_usd=estimate_cost_usd(ref.model, completion.tokens_in, completion.tokens_out),
             fallback_used=bool(chain) and ref.key != chain[0].key,
         )
+
+    def _record_attempt(
+        self,
+        trace: CallTrace,
+        target: ModelRef | LLMResponse,
+        status: str,
+        *,
+        fallback: bool | None = None,
+        tokens_in: int = 0,
+        tokens_out: int = 0,
+        cost: float = 0.0,
+        error: BaseException | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """One llm_calls row: added to the current UsageContext (per-answer totals), counted in
+        Prometheus and queued for the database. Synchronous and cheap: never awaits I/O."""
+        if fallback is None:
+            chain = self.chains.get(trace.task)  # type: ignore[call-overload]
+            fallback = bool(chain) and isinstance(target, ModelRef) and target.key != chain[0].key
+        started = trace.attempt_started if trace.attempt_started is not None else self._clock()
+        context = current_usage()
+        row = UsageRecord(
+            task="embed" if trace.operation == "embed" else trace.task,
+            provider=target.provider,
+            model=target.model,
+            status=status,
+            attempt=max(1, trace.attempts),
+            fallback_used=bool(fallback),
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            latency_ms=max(0, int((self._clock() - started) * 1000)),
+            estimated_cost_usd=cost,
+            request_id=get_request_id(),
+            metadata={**(metadata or {}), **({"error": type(error).__name__} if error else {})},
+            **(context.ids() if context else {}),
+        )
+        if context is not None:
+            context.calls.append(row)
+        try:
+            observe_llm_call(row)
+            self.usage_sink.record(row)
+        except Exception:  # noqa: BLE001  (usage tracking must never break a call)
+            logger.warning("llm_usage_record_failed", exc_info=True)
 
     def _finish(
         self,
@@ -802,6 +911,12 @@ class LLMGateway:
         if error is not None:
             trace.ok = False
             trace.errors.append(f"{type(error).__name__}: {str(error)[:300]}")
+        if response is not None:
+            # The successful attempt (failed ones were recorded when they failed).
+            self._record_attempt(
+                trace, response, "ok", fallback=response.fallback_used, tokens_in=response.tokens_in,
+                tokens_out=response.tokens_out, cost=response.estimated_cost_usd,
+            )
         logger.log(
             logging.INFO if trace.ok else logging.WARNING,
             "llm_call %s",

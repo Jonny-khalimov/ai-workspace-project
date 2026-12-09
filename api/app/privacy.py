@@ -3,6 +3,7 @@
 DELETE /me                  delete my account and my personal data (confirm: "삭제")
 DELETE /organization        admin: delete the whole organization (confirm: the company name)
 POST   /admin/retention/run admin: delete conversations older than CONVERSATION_RETENTION_DAYS
+                            and llm_calls rows older than LLM_CALLS_RETENTION_DAYS (default 90)
 GET    /admin/security-events  admin: the organization's security events
 
 What "my data" is:
@@ -54,7 +55,9 @@ class DeleteOrganizationRequest(BaseModel):
 
 class RetentionResult(BaseModel):
     deleted_conversations: int
-    days: int
+    days: int | None  # None = conversation retention is off
+    deleted_llm_calls: int = 0
+    llm_calls_days: int | None = None
 
 
 class SecurityEventOut(BaseModel):
@@ -200,15 +203,22 @@ async def delete_organization(body: DeleteOrganizationRequest, user: User, pool:
 @router.post("/admin/retention/run", dependencies=[Depends(limit("privacy_hour"))])
 async def run_retention(user: User, pool: Pool, settings: Annotated[Settings, Depends(get_settings)]) -> RetentionResult:
     days = settings.conversation_retention_days
-    if not days:
+    usage_days = settings.llm_calls_retention_days
+    if not days and not usage_days:
         raise _conflict("retention_off", "Retention is off (CONVERSATION_RETENTION_DAYS is not set).")
+    deleted = deleted_calls = 0
     try:
         async with user_connection(pool, user.claims) as conn:
-            cur = await conn.execute("select public.purge_old_conversations(%s) as n", (days,))
-            row = await cur.fetchone()
+            if days:
+                cur = await conn.execute("select public.purge_old_conversations(%s) as n", (days,))
+                row = await cur.fetchone()
+                deleted = int(row["n"]) if row else 0
+            if usage_days:  # Step 13: usage rows (no text in them, but no reason to keep them forever)
+                cur = await conn.execute("select public.purge_old_llm_calls(%s) as n", (usage_days,))
+                row = await cur.fetchone()
+                deleted_calls = int(row["n"]) if row else 0
     except psycopg.Error as exc:
         raise_db_error(exc)
-    deleted = int(row["n"]) if row else 0
     async with service_connection(pool) as conn:  # checkpoints of runs that no longer exist
         for table in ("checkpoint_writes", "checkpoint_blobs", "checkpoints"):
             await conn.execute(
@@ -216,8 +226,10 @@ async def run_retention(user: User, pool: Pool, settings: Annotated[Settings, De
                 f"(select 1 from public.agent_runs r where r.id::text = t.thread_id)"
             )
     await record_security_event(pool, "retention_purge", user_id=user.user_id, severity="info",
-                                details={"days": days, "deleted_conversations": deleted})
-    return RetentionResult(deleted_conversations=deleted, days=days)
+                                details={"days": days, "deleted_conversations": deleted,
+                                         "llm_calls_days": usage_days, "deleted_llm_calls": deleted_calls})
+    return RetentionResult(deleted_conversations=deleted, days=days or None,
+                           deleted_llm_calls=deleted_calls, llm_calls_days=usage_days or None)
 
 
 @router.get("/admin/security-events")

@@ -8,6 +8,7 @@ import json
 import logging
 from collections.abc import AsyncIterator
 
+from core.observability.prometheus import SSE_ACTIVE
 from core.rag.service import ChatEvent
 
 logger = logging.getLogger(__name__)
@@ -41,10 +42,12 @@ async def events_until_disconnect(events: AsyncIterator[ChatEvent]) -> AsyncIter
     task = asyncio.create_task(produce())
     _running.add(task)
     task.add_done_callback(_running.discard)
+    SSE_ACTIVE.inc()
     try:
         while (event := await queue.get()) is not None:
             yield sse(event)
     finally:
+        SSE_ACTIVE.dec()
         if not task.done():
             logger.info("chat_client_disconnected cancelling the answer")
             task.cancel()

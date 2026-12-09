@@ -46,7 +46,8 @@ from core.llm.catalog import get_spec
 from core.llm.chains import GEMINI, GROQ, ModelRef, build_chains
 from core.llm.errors import NotSupported, RateLimitedError
 from core.llm.gateway import GatewayPolicy, LLMGateway, Needs
-from core.llm.limits import Clock, ModelState, RateLimiter, TokenBudget, quota_today
+from core.llm.limits import Clock, ModelState, RateLimiter, TokenBudget
+from core.llm.quota import quota_day
 from core.llm.pricing import estimate_cost_usd
 from core.llm.providers.gemini import GeminiProvider
 from core.llm.providers.openai_compatible import OpenAICompatibleProvider
@@ -143,7 +144,7 @@ class DiskCache:
 class UsageLedger:
     """Real API calls per model for one quota day, persisted as JSON."""
 
-    def __init__(self, root: Path, today: Any = quota_today) -> None:
+    def __init__(self, root: Path, today: Any = lambda: quota_day("gemini")) -> None:
         self.root = root / "usage"
         self._today = today
 

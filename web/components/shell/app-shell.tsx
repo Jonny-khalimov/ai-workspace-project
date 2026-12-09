@@ -4,6 +4,7 @@ import {
   Check,
   ChevronsUpDown,
   FileText,
+  LayoutDashboard,
   Languages,
   LogOut,
   Mail,
@@ -47,6 +48,7 @@ const NAV: NavItem[] = [
   { href: "/workspace/search", label: "nav.search", icon: Search },
   { href: "/workspace/documents", label: "nav.documents", icon: FileText },
   { href: "/workspace/teams", label: "nav.teams", icon: Users, adminOnly: true },
+  { href: "/workspace/admin", label: "nav.dashboard", icon: LayoutDashboard, adminOnly: true },
 ];
 
 // Collapsed sidebar: remembered in localStorage (same pattern as the locale).

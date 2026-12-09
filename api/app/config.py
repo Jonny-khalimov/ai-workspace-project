@@ -166,6 +166,21 @@ class Settings(BaseSettings):
     # Privacy: delete conversations older than N days when an admin runs retention (None = off).
     conversation_retention_days: int | None = None
 
+    # --- Monitoring (Step 13) ---
+    # llm_calls rows are queued in memory and written in batches: every N rows or T seconds.
+    llm_usage_batch_size: int = 50
+    llm_usage_flush_interval_s: float = 2.0
+    # Daily quota counters (PostgreSQL) are re-read at most this often per model.
+    llm_quota_cache_s: float = 3.0
+    llm_calls_retention_days: int = 90  # POST /admin/retention/run deletes older llm_calls rows
+    # GET /metrics (Prometheus): open with ENVIRONMENT=local, else only with this X-Metrics-Token header.
+    metrics_token: SecretStr | None = None
+    # Dashboard banners: a model at >= this share of its daily quota; an error rate above this in the last hour.
+    dashboard_quota_warning_ratio: float = 0.9
+    dashboard_error_rate_threshold: float = 0.2
+    dashboard_error_rate_min_calls: int = 10  # fewer calls in the last hour = no error-rate banner
+    dashboard_max_range_days: int = 90
+
     # --- Semantic answer cache (Step 8) ---
     semantic_cache_enabled: bool = True
     semantic_cache_threshold: float = 0.95  # cosine similarity of the standalone-query embeddings
@@ -188,7 +203,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "gemini_api_key", "groq_api_key", "openrouter_api_key",
-        "langfuse_public_key", "langfuse_secret_key", "resend_api_key",
+        "langfuse_public_key", "langfuse_secret_key", "resend_api_key", "metrics_token",
         mode="before",
     )
     @classmethod

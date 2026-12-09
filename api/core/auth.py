@@ -10,6 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
 from app.config import Settings, get_settings
+from core.observability.usage import bind_usage
 
 # Asymmetric algorithms only. Never accept HS256 here: with a public JWKS,
 # allowing HMAC would let an attacker sign tokens using the public key as the secret.
@@ -78,4 +79,5 @@ def get_current_user(
     except (jwt.PyJWTError, ValueError) as exc:
         raise _unauthorized("Invalid token") from exc
 
+    bind_usage(user_id=user_id)  # LLM calls of this request are attributed to this verified user
     return CurrentUser(user_id=user_id, email=claims.get("email"), claims=claims, access_token=token)

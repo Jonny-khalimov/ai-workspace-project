@@ -27,3 +27,6 @@ demo-data/local-test-account.md
 # api/evals/cache_smoke/ IS committed (CI runs the smoke eval offline from it).
 api/evals/.cache/
 api/evals/results/*_smoke/
+
+# Step 13: local demo admin created by api/scripts/seed_demo_metrics.py
+demo-data/local-demo-admin.md

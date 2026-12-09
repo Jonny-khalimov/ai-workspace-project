@@ -40,7 +40,7 @@ SignUp = Callable[..., SignedUpUser]
 Db = psycopg.Connection[DictRow]
 
 # Tables with RLS on and deliberately NO policy: nobody but the backend role may touch them.
-DENY_ALL_TABLES = {"rate_limits"}
+DENY_ALL_TABLES = {"rate_limits", "llm_quota_usage"}
 # The only functions an anonymous visitor may call (the public invite page).
 ANON_FUNCTIONS = {"invite_preview", "invite_token_hash"}
 # Endpoints that work without logging in.
@@ -368,7 +368,12 @@ def test_delete_organization_double_confirmation(client: TestClient, sign_up: Si
 
 def test_retention_deletes_only_old_conversations(client: TestClient, sign_up: SignUp, admin_db: Db) -> None:
     admin = sign_up("Retention Inc")
-    assert detail_code(client.post("/admin/retention/run", headers=auth(admin))) == "retention_off"
+    # Off only when BOTH retentions are off (llm_calls retention is on by default since Step 13).
+    app.dependency_overrides[get_settings] = lambda: Settings(llm_calls_retention_days=0)
+    try:
+        assert detail_code(client.post("/admin/retention/run", headers=auth(admin))) == "retention_off"
+    finally:
+        app.dependency_overrides.pop(get_settings, None)
 
     org = admin_db.execute("select org_id from public.profiles where id = %s", (admin.user_id,)).fetchone()
     assert org is not None
@@ -389,7 +394,9 @@ def test_retention_deletes_only_old_conversations(client: TestClient, sign_up: S
         res = client.post("/admin/retention/run", headers=auth(admin))
     finally:
         app.dependency_overrides.pop(get_settings, None)
-    assert res.status_code == 200 and res.json() == {"deleted_conversations": 1, "days": 365}
+    assert res.status_code == 200 and res.json() == {
+        "deleted_conversations": 1, "days": 365, "deleted_llm_calls": 0, "llm_calls_days": 90,
+    }
     titles = [r["title"] for r in admin_db.execute(
         "select title from public.conversations where user_id = %s", (admin.user_id,)).fetchall()]
     assert titles == ["new"]

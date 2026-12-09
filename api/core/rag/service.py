@@ -11,6 +11,11 @@
          [-> title]   (new conversation + CHAT_AUTO_TITLE: a short LLM-made title)
 or an `error` event instead of the rest. If the consumer goes away (the user pressed Stop),
 the partial answer is saved with status "stopped".
+
+Step 13: the whole turn runs in a `usage_scope`, so every LLM call it makes (rewrite, embed,
+rerank, answer) lands in that scope's `calls`. The saved message and the `done` event carry the
+TOTAL tokens/cost of the request plus a per-task breakdown (the same numbers as summing the
+llm_calls rows with this request_id).
 """
 
 import asyncio
@@ -30,6 +35,9 @@ from core.llm.gateway import LLMGateway
 from core.rag.cache import CacheHit, LookupReport, SemanticCache, should_cache
 from core.rag.citations import CitationResult, citation_for, process_citations
 from core.llm.types import ChatMessage
+from core.observability.prometheus import observe_cache_lookup
+from core.observability.request_context import get_request_id
+from core.observability.usage import UsageContext, summarize_usage, usage_scope
 from core.rag.prompt import (
     PromptSource,
     answer_token_budget,
@@ -147,6 +155,7 @@ class _Progress:
     timings: dict[str, int] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
     saved: bool = False
+    usage: UsageContext | None = None  # this turn's LLM calls (for the request's total cost)
 
     def track(self, name: str, since: float) -> None:
         self.timings[name] = int((time.perf_counter() - since) * 1000)
@@ -269,7 +278,11 @@ class AnswerService:
 
     async def stream(self, turn: Turn) -> AsyncIterator[ChatEvent]:
         p = _Progress()
-        with self.gateway.tracer.stage("chat.answer") as root:
+        team_id = turn.team_ids[0] if len(turn.team_ids) == 1 else None  # one llm_calls team only if unambiguous
+        with usage_scope(
+            conversation_id=turn.conversation_id, message_id=turn.assistant_message_id, team_id=team_id
+        ) as usage, self.gateway.tracer.stage("chat.answer") as root:
+            p.usage = usage
             p.metadata["langfuse_trace_id"] = root.trace_id
             try:
                 yield ChatEvent("meta", {
@@ -300,6 +313,7 @@ class AnswerService:
                 if not p.saved:
                     # The consumer went away mid-answer (Stop / closed tab): keep what we have.
                     # Shielded: the save must finish even though this task is being cancelled.
+                    root.update(status="stopped", sources=len(p.sources), timings_ms=p.timings)
                     with anyio.CancelScope(shield=True):
                         await self._save(turn, p, "stopped")
 
@@ -320,6 +334,7 @@ class AnswerService:
             t = time.perf_counter()
             hit, report = await self._lookup(turn, understanding)
             p.track("cache_lookup", t)
+            observe_cache_lookup(hit is not None)
             p.metadata["cache"] = {"similarity": report.similarity, "removed": report.removed}
             if hit is not None:
                 async for event in self._serve_cached(turn, p, hit):
@@ -533,15 +548,18 @@ class AnswerService:
 
     @staticmethod
     def _done_event(p: _Progress, status: MessageStatus, *, cache_hit: bool, uncited: bool) -> ChatEvent:
+        usage = summarize_usage(p.usage.calls if p.usage else [])
         return ChatEvent("done", {
             "status": status,
             "model": p.model,
             "provider": p.provider,
             "cache_hit": cache_hit,
             "uncited": uncited,
-            "tokens_in": p.tokens_in,
-            "tokens_out": p.tokens_out,
-            "cost_usd": p.cost_usd,
+            # TOTAL of the whole request (rewrite + embed + rerank + answer ...), see `usage.by_task`
+            "tokens_in": usage.tokens_in,
+            "tokens_out": usage.tokens_out,
+            "cost_usd": round(usage.cost_usd, 8),
+            "usage": usage.as_dict(),
             "latency_ms": p.timings.get("total", p.elapsed_ms),
             "timings_ms": p.timings,
         })
@@ -561,9 +579,15 @@ class AnswerService:
         p.track("total", p.started)
         if result is None:  # stopped / error: still parse what was written so far
             result = process_citations("".join(p.parts), p.sources)
+        usage = summarize_usage(p.usage.calls if p.usage else [])
         p.metadata.update(
             status=status, timings_ms=p.timings, uncited=result.uncited if status == "complete" else False,
             invalid_citations=result.invalid, cache_hit=cache_hit,
+            # Step 13: for the dashboard (team filter, joining llm_calls by request_id, cost breakdown)
+            request_id=get_request_id(),
+            team_ids=[str(t) for t in turn.team_ids],
+            usage=usage.as_dict(),
+            answer_call={"tokens_in": p.tokens_in, "tokens_out": p.tokens_out, "cost_usd": p.cost_usd},
         )
         record = AssistantRecord(
             id=turn.assistant_message_id,
@@ -572,10 +596,11 @@ class AnswerService:
             citations=list(result.citations),
             model=p.model,
             provider=p.provider,
-            tokens_in=p.tokens_in,
-            tokens_out=p.tokens_out,
+            # The message stores the TOTAL of its request, not only the answer model's share.
+            tokens_in=usage.tokens_in,
+            tokens_out=usage.tokens_out,
             latency_ms=p.timings["total"],
-            cost_usd=p.cost_usd,
+            cost_usd=round(usage.cost_usd, 8),
             cache_hit=cache_hit,
             metadata=p.metadata,
         )

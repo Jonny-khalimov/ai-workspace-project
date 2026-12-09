@@ -69,7 +69,14 @@ export type ChatEvent =
         uncited: boolean;
         tokens_in: number | null;
         tokens_out: number | null;
-        cost_usd: number | null;
+        cost_usd: number | null; // Step 13: TOTAL of the request (all LLM calls), see `usage`
+        usage?: {
+          calls: number;
+          tokens_in: number;
+          tokens_out: number;
+          cost_usd: number;
+          by_task: Record<string, { calls: number; tokens_in: number; tokens_out: number; cost_usd: number }>;
+        };
         latency_ms: number;
         timings_ms: Record<string, number>;
         agent?: Omit<AgentInfo, "artifacts">;

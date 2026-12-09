@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from app.admin_metrics.router import router as admin_metrics_router
 from app.config import get_settings
 from app.dev_llm import router as dev_llm_router
 from app.health import router as health_router
@@ -23,6 +24,8 @@ from core.agents.service import open_checkpointer
 from core.db import create_pool
 from core.email import create_email_sender
 from core.llm.gateway import LLMGateway
+from core.observability.prometheus import MetricsMiddleware
+from core.observability.prometheus import router as metrics_router
 from core.observability.request_context import setup_logging
 from core.ratelimit import PgRateLimiter
 from core.retrieval.korean import get_analyzer
@@ -46,6 +49,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     pool = create_pool(settings.database_url)
     await pool.open(wait=True, timeout=10)  # fail fast if the DB is down
     app.state.db_pool = pool
+    # Step 13: usage rows -> llm_calls (batched), daily quota counters -> PostgreSQL (shared).
+    llm_gateway.attach_database(
+        pool,
+        usage_batch_size=settings.llm_usage_batch_size,
+        usage_flush_interval_s=settings.llm_usage_flush_interval_s,
+        quota_cache_s=settings.llm_quota_cache_s,
+    )
     app.state.llm_gateway = llm_gateway  # one shared instance; see get_llm_gateway
     app.state.rate_limiter = PgRateLimiter(pool)  # Step 11: shared by every process
     app.state.storage = StorageClient(
@@ -59,8 +69,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         await checkpoint_pool.close()
+        await llm_gateway.aclose()  # first: flushes queued usage rows + quota deltas while the pool is open
         await pool.close()
-        await llm_gateway.aclose()
         await app.state.storage.aclose()
 
 
@@ -76,7 +86,8 @@ app = FastAPI(
 
 # Middleware: the LAST one added runs FIRST. Order of a request:
 #   TrustedHost (wrong Host header -> 400) -> CORS -> RequestContext (request id, body limit,
-#   security headers, friendly 500) -> the route.
+#   security headers, friendly 500) -> Metrics (Prometheus counters/timings) -> the route.
+app.add_middleware(MetricsMiddleware)
 app.add_middleware(
     RequestContextMiddleware,
     max_body_bytes=settings.max_request_body_kb * 1024,
@@ -102,5 +113,7 @@ app.include_router(chat_router)
 app.include_router(agent_router)
 app.include_router(teams_router)
 app.include_router(invites_router)
+app.include_router(admin_metrics_router)
+app.include_router(metrics_router)  # GET /metrics: local only, or with X-Metrics-Token
 if settings.environment == "local":
     app.include_router(dev_llm_router)  # developer tools, never mounted outside local

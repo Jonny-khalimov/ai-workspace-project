@@ -1,7 +1,8 @@
 """One pure-ASGI middleware for every HTTP request (works with streaming responses too):
 
   1. Request ID: X-Request-ID in (if sane) and out; stored in a ContextVar so every log line
-     and Langfuse trace of this request carries it.
+     and Langfuse trace of this request carries it. Step 13: also a fresh UsageContext, so every
+     LLM call of this request is attributed to the user/conversation the route binds.
   2. Body size limit: JSON bodies are small (default 256 KB); uploads (POST /documents) have
      their own limit. Checked from Content-Length AND while reading (chunked bodies lie).
   3. Security headers on every API response.
@@ -23,6 +24,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from core.observability.request_context import new_request_id, reset_request_id, set_request_id
+from core.observability.usage import reset_usage, start_usage
 
 logger = logging.getLogger("app.errors")
 
@@ -76,6 +78,7 @@ class RequestContextMiddleware:
         headers = Headers(scope=scope)
         request_id = new_request_id(headers.get("x-request-id"))
         token = set_request_id(request_id)
+        usage_token = start_usage()
         path: str = scope.get("path", "")
         is_upload = scope.get("method") == "POST" and path.rstrip("/") in self.upload_paths
         limit = self.upload_max_bytes if is_upload else self.max_body_bytes
@@ -123,6 +126,7 @@ class RequestContextMiddleware:
                 })
             # If the response had started (a stream), there is nothing left to send safely.
         finally:
+            reset_usage(usage_token)
             reset_request_id(token)
 
     @staticmethod

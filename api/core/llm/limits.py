@@ -1,23 +1,16 @@
-"""In-memory health and usage state for one provider+model.
+"""In-memory health and rate state for one provider+model.
 
-In-memory is fine for one local process. With several workers/servers this
-would move to Redis or the database.
+Per-minute limits, cooldowns and the circuit breaker stay in memory (they only matter for a few
+seconds). DAILY usage moved to PostgreSQL in Step 13 (core/llm/quota.py), so it survives restarts
+and is shared by every process.
 """
 
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime
-from zoneinfo import ZoneInfo
+from datetime import date
 
 type Clock = Callable[[], float]
-
-# Gemini's daily quotas reset at midnight Pacific time, so we count days the same way.
-_QUOTA_TZ = ZoneInfo("America/Los_Angeles")
-
-
-def quota_today() -> date:
-    return datetime.now(_QUOTA_TZ).date()
 
 
 class RateLimiter:
@@ -119,7 +112,6 @@ class DailyUsage:
 @dataclass
 class ModelState:
     limiter: RateLimiter
-    usage: DailyUsage
     token_budget: TokenBudget = field(default_factory=lambda: TokenBudget(None, lambda: 0.0))
     cooldown_until: float = 0.0  # set after a 429
     circuit_open_until: float = 0.0  # set after repeated 5xx / timeouts
@@ -127,9 +119,3 @@ class ModelState:
     last_error: str | None = None
     errors_total: int = 0
     successes_total: int = 0
-
-    def usage_for(self, today: date) -> DailyUsage:
-        """Usage for today; resets automatically when the day changes."""
-        if self.usage.day != today:
-            self.usage = DailyUsage(day=today)
-        return self.usage

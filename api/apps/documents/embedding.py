@@ -20,6 +20,7 @@ from psycopg.types.json import Jsonb
 from core.db import DbConnection
 from core.ingestion.chunking import Chunk, build_embedding_text
 from core.llm.gateway import LLMGateway
+from core.observability.usage import usage_scope
 from core.retrieval.embedding import EmbedItem, Embedded, EmbedRunResult, embed_in_batches, needs_embedding, to_pgvector
 
 logger = logging.getLogger(__name__)
@@ -48,6 +49,12 @@ def embedding_text_for_row(row: dict[str, Any]) -> str:
 
 
 async def embed_document(document_id: UUID, connect: Connect, gateway: LLMGateway) -> EmbedRunResult | None:
+    """Embed the chunks that still need it (LLM usage is attributed to this document)."""
+    with usage_scope(document_id=document_id):
+        return await _embed_document(document_id, connect, gateway)
+
+
+async def _embed_document(document_id: UUID, connect: Connect, gateway: LLMGateway) -> EmbedRunResult | None:
     """Embed the chunks that still need it; set embedding_status / embedded_chunks / embedding_error."""
     if gateway.embedding is None:
         raise RuntimeError("No embedding model configured")

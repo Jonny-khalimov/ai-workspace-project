@@ -102,6 +102,6 @@ def make_gateway(
         policy=policy or GatewayPolicy(backoff_jitter_s=0),
         clock=time.monotonic if real_time else clock,
         sleep=asyncio.sleep if real_time else clock.sleep,
-        today=lambda: date(2026, 12, 6),
+        today=lambda provider: date(2026, 12, 6),
     )
     return gateway, clock

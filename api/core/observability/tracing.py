@@ -4,6 +4,7 @@ Privacy: we send metadata (task, model, tokens, latency, cost, errors) and the
 prompt SIZE, never the prompt or answer text and never keys.
 """
 
+import asyncio
 import logging
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -35,9 +36,19 @@ class CallTrace:
     attempted: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     ok: bool = True
+    stopped: bool = False  # the user pressed Stop during a stream (Step 13)
+    attempts: int = 0  # model requests made so far by this gateway call
+    attempt_started: float | None = None  # clock time when the latest attempt started (not logged)
 
     def as_dict(self) -> dict[str, Any]:
-        return self.__dict__.copy()
+        data = self.__dict__.copy()
+        data.pop("attempt_started", None)
+        return data
+
+
+def _is_stop(exc: BaseException | None) -> bool:
+    """Stop button / closed tab: the stream is closed (GeneratorExit) or its task cancelled."""
+    return isinstance(exc, (GeneratorExit, asyncio.CancelledError))
 
 
 class TraceSpan(Protocol):
@@ -135,9 +146,10 @@ class _LangfuseSpan:
                     "attempted": trace.attempted,
                     "errors": mask_value(trace.errors),
                     "request_id": get_request_id(),  # the same id as in the API logs and error message
+                    "status": "stopped" if trace.stopped else ("ok" if trace.ok else "error"),
                 },
-                level="DEFAULT" if trace.ok else "ERROR",
-                status_message=mask_value("; ".join(trace.errors)[:500]) or None,
+                level="WARNING" if trace.stopped else ("DEFAULT" if trace.ok else "ERROR"),
+                status_message="stopped" if trace.stopped else (mask_value("; ".join(trace.errors)[:500]) or None),
             )
             self._observation.end()
         except Exception:  # noqa: BLE001  (tracing must never break a request)
@@ -183,10 +195,13 @@ class LangfuseTracer:
             raise
         finally:
             try:
+                stopped = _is_stop(error)
+                if stopped:
+                    stage.metadata["status"] = "stopped"
                 observation.update(
                     metadata={**mask_value(stage.metadata), "request_id": get_request_id()},
-                    level="ERROR" if error else "DEFAULT",
-                    status_message=f"{type(error).__name__}" if error else None,
+                    level="WARNING" if stopped else ("ERROR" if error else "DEFAULT"),
+                    status_message="stopped" if stopped else (f"{type(error).__name__}" if error else None),
                 )
                 manager.__exit__(None, None, None)
             except Exception:  # noqa: BLE001
