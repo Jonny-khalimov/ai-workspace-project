@@ -234,7 +234,7 @@ function UserMenu() {
     <>
     <DropdownMenu>
       <DropdownMenuTrigger
-        render={<Button variant="ghost" size="sm" className="gap-2 px-2" aria-label={t("user.menu")} />}
+        render={<Button variant="ghost" size="sm" className="gap-2 px-2" aria-label={t("user.menu")} data-testid="user-menu" />}
       >
         <span className="flex size-7 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
           {name.slice(0, 1).toUpperCase()}
@@ -246,7 +246,7 @@ function UserMenu() {
         <DropdownMenuGroup>
           <DropdownMenuLabel className="flex flex-col gap-0.5 py-1.5">
             <span className="truncate text-sm font-medium text-foreground">{name}</span>
-            <span className="truncate">
+            <span className="truncate" data-testid="user-org">
               {me.orgName} · {t(`user.role.${me.role}`)}
             </span>
             {me.email && me.fullName && <span className="truncate">{me.email}</span>}

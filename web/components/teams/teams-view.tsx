@@ -451,14 +451,26 @@ function InvitesCard({
               </label>
             ))}
           </fieldset>
-          <Button className="w-fit" onClick={() => void onCreate()} disabled={creating || teamIds.length === 0}>
+          <Button
+            className="w-fit"
+            onClick={() => void onCreate()}
+            disabled={creating || teamIds.length === 0}
+            data-testid="create-invite"
+          >
             <Link2 />
             {t("teams.createInvite")}
           </Button>
           {fresh && (
             <div className="flex flex-col gap-1">
               <div className="flex items-center gap-2">
-                <Input readOnly value={fresh} onFocus={(e) => e.target.select()} className="font-mono text-xs" aria-label={t("teams.invites")} />
+                <Input
+                  readOnly
+                  value={fresh}
+                  onFocus={(e) => e.target.select()}
+                  className="font-mono text-xs"
+                  aria-label={t("teams.invites")}
+                  data-testid="invite-link"
+                />
                 <Button variant="outline" onClick={() => void copy(fresh)}>
                   <Copy />
                   {t("teams.inviteCopy")}

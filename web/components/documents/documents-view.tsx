@@ -293,7 +293,7 @@ export function DocumentsView() {
           ) : loading && !current ? (
             <RowsSkeleton rows={5} />
           ) : current && current.items.length === 0 ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">
+            <p className="py-6 text-center text-sm text-muted-foreground" data-testid="documents-empty">
               {filtered ? t("docs.list.emptyFiltered") : t("docs.list.empty")}
             </p>
           ) : current ? (

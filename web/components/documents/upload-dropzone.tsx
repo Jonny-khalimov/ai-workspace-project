@@ -90,6 +90,7 @@ export function UploadDropzone({ uploads, onFiles, onClear, teams, targetTeamId,
         type="file"
         multiple
         hidden
+        data-testid="upload-input"
         accept={ALLOWED_TYPES.map((type) => `.${type}`).join(",")}
         onChange={(e) => {
           take(e.target.files);

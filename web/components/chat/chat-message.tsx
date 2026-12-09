@@ -83,7 +83,7 @@ export function plainText(m: UiMessage, sourcesLabel: string): string {
 export function ChatMessage(props: Props) {
   if (props.message.role === "user") {
     return (
-      <div className="flex justify-end">
+      <div className="flex justify-end" data-testid="user-message">
         <p className="max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-4 py-2 text-sm whitespace-pre-wrap text-primary-foreground">
           {props.message.content}
         </p>
@@ -117,7 +117,7 @@ function AssistantMessage(props: Props) {
   }
 
   return (
-    <div className="flex max-w-[95%] flex-col gap-2">
+    <div className="flex max-w-[95%] flex-col gap-2" data-testid="assistant-message" data-status={m.status}>
       {waiting && m.stage && (
         <p className="flex items-center gap-2 text-sm text-muted-foreground" aria-live="polite">
           <Loader2 className="size-4 animate-spin" />

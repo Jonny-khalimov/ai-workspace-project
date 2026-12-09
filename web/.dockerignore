@@ -1,0 +1,20 @@
+# Step 14: what never goes into the web image.
+# Secrets (NEXT_PUBLIC_* values come in as build arguments instead)
+.env
+.env.*
+!.env.example
+# Installed / built inside the image
+node_modules/
+.next/
+out/
+# Tests and their output
+e2e/
+test-results/
+playwright-report/
+blob-report/
+**/__tests__/
+*.tsbuildinfo
+coverage/
+# Docker files themselves
+Dockerfile
+.dockerignore

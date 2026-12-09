@@ -97,7 +97,11 @@ export function InviteView() {
             </Button>
           ) : (
             <>
-              <Button className="w-full" nativeButton={false} render={<Link href={`/signup${q}`} />}>
+              <Button
+                className="w-full"
+                nativeButton={false}
+                render={<Link href={`/signup${q}`} data-testid="invite-signup" />}
+              >
                 {t("invite.signup")}
               </Button>
               <Button className="w-full" variant="outline" nativeButton={false} render={<Link href={`/login${q}`} />}>

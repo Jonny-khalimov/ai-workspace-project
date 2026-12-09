@@ -36,7 +36,7 @@ export function CitationChip({ citation: c }: { citation: Citation }) {
       <PreviewCard.Trigger
         delay={150}
         closeDelay={100}
-        render={<Link href={withTeam(citationHref(c))} prefetch={false} />}
+        render={<Link href={withTeam(citationHref(c))} prefetch={false} data-testid="citation-chip" />}
         aria-label={`${t("chat.source", { n: c.n })}: ${c.document_title}${trail.length ? `, ${trail.at(-1)}` : ""}`}
         className="mx-0.5 inline-flex h-4 min-w-4 -translate-y-0.5 items-center justify-center rounded bg-primary/10 px-1 align-middle text-[10px] font-semibold text-primary no-underline hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-ring"
       >

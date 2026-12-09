@@ -51,6 +51,10 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // Step 14: the Docker image (web/Dockerfile) sets NEXT_OUTPUT=standalone: `next build` then writes
+  // a minimal server (.next/standalone/server.js) with only the node_modules it needs. Vercel and
+  // `next start` use the normal output.
+  ...(process.env.NEXT_OUTPUT === "standalone" ? { output: "standalone" as const } : {}),
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false, // don't advertise the framework

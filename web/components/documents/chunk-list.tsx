@@ -84,6 +84,8 @@ function ChunkCard({ chunk, showTerms, focused, ref }: ChunkCardProps) {
     <article
       ref={ref}
       aria-current={focused ? "true" : undefined}
+      data-testid="chunk-card"
+      data-chunk-id={chunk.id}
       className={cn("scroll-mt-4 rounded-xl border bg-card", focused && "ring-2 ring-primary")}
     >
       <header className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-xs">

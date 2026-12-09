@@ -43,7 +43,7 @@ function Delta({ value, metric }: { value: number | null | undefined; metric: ke
 
 function Kpi({ label, value, sub, delta }: { label: string; value: ReactNode; sub?: ReactNode; delta?: ReactNode }) {
   return (
-    <Card size="sm" className="min-w-0">
+    <Card size="sm" className="min-w-0" data-testid="kpi-card">
       <CardContent className="flex flex-col gap-1">
         <p className="text-xs font-medium leading-snug break-keep text-muted-foreground">
           {label}

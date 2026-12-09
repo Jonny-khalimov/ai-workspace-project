@@ -91,7 +91,13 @@ export function DocumentTable({ documents, showTeam, selected, onSelect, onRepro
       </TableHeader>
       <TableBody>
         {documents.map((doc) => (
-          <TableRow key={doc.id} data-state={selected.has(doc.id) ? "selected" : undefined}>
+          <TableRow
+            key={doc.id}
+            data-state={selected.has(doc.id) ? "selected" : undefined}
+            data-testid="document-row"
+            data-status={doc.status}
+            data-embedding={doc.embedding_status}
+          >
             <TableCell>
               <Checkbox
                 checked={selected.has(doc.id)}

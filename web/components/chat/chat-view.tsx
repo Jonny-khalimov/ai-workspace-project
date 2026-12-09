@@ -688,6 +688,7 @@ export function ChatView() {
               rows={2}
               maxLength={2000}
               placeholder={t("chat.placeholder")}
+              data-testid="chat-input"
               aria-label={t("chat.messageLabel")}
               className="w-full resize-none bg-transparent px-2 py-1 text-sm outline-none disabled:opacity-60"
               disabled={noDocuments}
@@ -700,7 +701,7 @@ export function ChatView() {
                   {t("chat.stop")}
                 </Button>
               ) : (
-                <Button size="sm" onClick={send} disabled={!input.trim() || noDocuments}>
+                <Button size="sm" onClick={send} disabled={!input.trim() || noDocuments} data-testid="chat-send">
                   <Send />
                   {t("chat.send")}
                 </Button>
@@ -716,7 +717,7 @@ export function ChatView() {
 function EmptyChat({ suggestions, onPick }: { suggestions: string[] | null; onPick: (q: string) => void }) {
   const { t } = useI18n();
   return (
-    <div className="m-auto flex w-full max-w-lg flex-col items-center gap-4 text-center">
+    <div className="m-auto flex w-full max-w-lg flex-col items-center gap-4 text-center" data-testid="empty-chat">
       <span className="flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary">
         <Sparkles className="size-6" />
       </span>

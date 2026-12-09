@@ -30,7 +30,10 @@ export function EmptyDocuments() {
   const { t } = useI18n();
   const { withTeam } = useWorkspace();
   return (
-    <div className="m-auto flex max-w-sm flex-col items-center gap-3 rounded-xl border border-dashed p-8 text-center">
+    <div
+      className="m-auto flex max-w-sm flex-col items-center gap-3 rounded-xl border border-dashed p-8 text-center"
+      data-testid="empty-documents"
+    >
       <span className="flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary">
         <FileUp className="size-6" />
       </span>
