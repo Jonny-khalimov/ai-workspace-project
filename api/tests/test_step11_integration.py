@@ -9,7 +9,6 @@ import json
 import re
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -27,6 +26,7 @@ from core.llm.gateway import get_llm_gateway
 from core.ratelimit import Limit, PgRateLimiter, enforce
 from core.security.guard import GuardConfig
 from tests.conftest import SignedUpUser
+from tests.fixtures.make_fixtures import make_docx
 from tests.retrieval.fakes import fake_vector
 from tests.security.test_guard import INJECTION, FakeGuard, by_content, guard_gateway
 from tests.test_documents_integration import auth, team_of
@@ -284,7 +284,7 @@ def test_risky_action_needs_an_explicit_acknowledgement(client: TestClient, sign
     assert status == {"status": "pending"}  # nothing was approved or sent
 
 
-DOCX = (Path(__file__).parent / "fixtures" / "연차휴가-generated.docx").read_bytes()
+DOCX = make_docx()
 
 
 def upload(client: TestClient, user: SignedUpUser, team_id: UUID) -> str:

@@ -131,6 +131,7 @@ async def test_memory_limiter_counts_per_key_and_window() -> None:
 
 SAFE_PRODUCTION: dict[str, Any] = {
     "environment": "production",
+    "llm_mode": "real",  # explicit: CI exports LLM_MODE=fake, which would leak in from the environment
     "supabase_url": "https://abc.supabase.co",
     "supabase_publishable_key": "sb_publishable_x",
     "database_url": "postgresql://app:pw@db.abc.supabase.co:5432/postgres",

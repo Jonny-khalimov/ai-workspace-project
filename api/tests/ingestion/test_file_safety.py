@@ -23,9 +23,9 @@ from core.ingestion.errors import (
 from core.ingestion.isolation import run_isolated_blocking
 from core.ingestion.registry import parse_document, parse_isolated
 from core.ingestion.safety import ParseLimits, check_limits, check_pdf, check_zip
+from tests.fixtures.make_fixtures import MAKERS
 
 pytestmark = pytest.mark.anyio
-FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 MB = 1024 * 1024
 MARKER = "XXE-READ-MARKER-4f1d"  # text of the local file an XXE would try to read
 
@@ -33,10 +33,10 @@ MARKER = "XXE-READ-MARKER-4f1d"  # text of the local file an XXE would try to re
 # ---- helpers ------------------------------------------------------------------------------
 
 
-def rezip(fixture: str, member: str, change: Callable[[str], str]) -> bytes:
-    """Copy a real fixture file, with one XML part changed."""
+def rezip(file_type: str, member: str, change: Callable[[str], str]) -> bytes:
+    """Copy a real generated file (built in memory), with one XML part changed."""
     out = io.BytesIO()
-    with zipfile.ZipFile(FIXTURES / fixture) as src, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+    with zipfile.ZipFile(io.BytesIO(MAKERS[file_type]())) as src, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
         for info in src.infolist():
             data = src.read(info.filename)
             if info.filename == member:
@@ -60,11 +60,11 @@ LAUGHS = '<!ENTITY lol "lol">' + "".join(
     f'<!ENTITY lol{i} "{("&lol" + (str(i - 1) if i > 1 else "") + ";") * 10}">' for i in range(1, 10)
 )
 
-# (fixture, XML part, root element, text to replace with the entity, file type)
+# (XML part, root element, text to replace with the entity, file type)
 OFFICE_FILES = [
-    ("연차휴가-generated.hwpx", "Contents/section0.xml", "hs:sec", "연차휴가 운영 지침", "hwpx"),
-    ("연차휴가-generated.docx", "word/document.xml", "w:document", None, "docx"),
-    ("연차휴가-generated.xlsx", "xl/worksheets/sheet1.xml", "worksheet", "&#51060;&#47492;", "xlsx"),
+    ("Contents/section0.xml", "hs:sec", "연차휴가 운영 지침", "hwpx"),
+    ("word/document.xml", "w:document", None, "docx"),
+    ("xl/worksheets/sheet1.xml", "worksheet", "&#51060;&#47492;", "xlsx"),
 ]
 
 
@@ -85,21 +85,21 @@ def parsed_text(data: bytes, file_type: str) -> str:
 # ---- XML attacks --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("fixture", "member", "root", "target", "file_type"), OFFICE_FILES)
+@pytest.mark.parametrize(("member", "root", "target", "file_type"), OFFICE_FILES)
 def test_xxe_does_not_read_local_files(
-    tmp_path: Path, fixture: str, member: str, root: str, target: str | None, file_type: str
+    tmp_path: Path, member: str, root: str, target: str | None, file_type: str
 ) -> None:
     secret = tmp_path / "secret.txt"
     secret.write_text(MARKER)
-    data = rezip(fixture, member, lambda xml: put_entity(with_doctype(xml, root, xxe(secret)), target, "xxe"))
+    data = rezip(file_type, member, lambda xml: put_entity(with_doctype(xml, root, xxe(secret)), target, "xxe"))
     assert MARKER not in parsed_text(data, file_type)
 
 
-@pytest.mark.parametrize(("fixture", "member", "root", "target", "file_type"), OFFICE_FILES)
+@pytest.mark.parametrize(("member", "root", "target", "file_type"), OFFICE_FILES)
 def test_billion_laughs_is_not_expanded(
-    fixture: str, member: str, root: str, target: str | None, file_type: str
+    member: str, root: str, target: str | None, file_type: str
 ) -> None:
-    data = rezip(fixture, member, lambda xml: put_entity(with_doctype(xml, root, LAUGHS), target, "lol9"))
+    data = rezip(file_type, member, lambda xml: put_entity(with_doctype(xml, root, LAUGHS), target, "lol9"))
     started = time.monotonic()
     text = parsed_text(data, file_type)
     assert time.monotonic() - started < 10
@@ -150,8 +150,8 @@ def test_zip_bomb_by_number_of_entries() -> None:
 
 
 def test_normal_office_files_pass_the_zip_checks() -> None:
-    for name in ("연차휴가-generated.docx", "연차휴가-generated.xlsx", "연차휴가-generated.hwpx"):
-        check_zip((FIXTURES / name).read_bytes(), ParseLimits())
+    for file_type in ("docx", "xlsx", "hwpx"):
+        check_zip(MAKERS[file_type](), ParseLimits())
 
 
 def test_corrupted_zip_is_a_clear_error() -> None:
@@ -238,6 +238,6 @@ def test_user_errors_cross_the_process_boundary() -> None:
 
 
 async def test_real_document_parses_in_the_child_process() -> None:
-    data = (FIXTURES / "연차휴가-generated.docx").read_bytes()
+    data = MAKERS["docx"]()
     parsed = await parse_isolated(data, "docx", "연차휴가", ParseLimits(timeout_s=60, memory_mb=1024))
     assert "연차" in parsed.model_dump_json()

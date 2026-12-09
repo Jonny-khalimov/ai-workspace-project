@@ -54,7 +54,7 @@ jobs:
         working-directory: api
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2 # no floating `v10` tag exists: pin the exact release
         with:
           enable-cache: true
           cache-dependency-glob: api/uv.lock
@@ -85,7 +85,9 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      security-events: write # upload the results to the repository's Security tab
+      actions: read # private repo: CodeQL reads this workflow run's metadata
+      # No security-events: write. This private repo has no code scanning (paid GitHub Code
+      # Security), so results are kept as a downloadable SARIF artifact instead of uploaded.
     strategy:
       fail-fast: false
       matrix:
@@ -100,3 +102,13 @@ jobs:
       - uses: github/codeql-action/analyze@v4
         with:
           category: /language:${{ matrix.language }}
+          upload: never
+          upload-database: false # also needs code scanning
+          output: codeql-results
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: codeql-sarif-${{ matrix.language }}
+          path: codeql-results/
+          if-no-files-found: error
+          retention-days: 30
