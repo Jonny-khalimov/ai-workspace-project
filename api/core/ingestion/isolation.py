@@ -78,22 +78,37 @@ def _macos_footprint_bytes() -> int | None:
         return None
 
 
+def _linux_statm_bytes(field: int) -> int | None:
+    """/proc/self/statm: field 0 = virtual size (address space), field 1 = resident memory (now)."""
+    try:
+        with open("/proc/self/statm") as statm:
+            pages = int(statm.read().split()[field])
+        return pages * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _linux_rss_bytes() -> int | None:
+    """CURRENT resident memory. Not ru_maxrss: that is the PEAK, and Linux carries the parent's
+    peak into a spawned child (fork + exec), so a child of a big API process would look
+    "over budget" the moment it starts."""
+    return _linux_statm_bytes(1)
+
+
 def _memory_used_bytes() -> int:
     if sys.platform == "darwin":
         footprint = _macos_footprint_bytes()
         if footprint is not None:
             return footprint
         return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss  # macOS: bytes
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024  # Linux: kilobytes
+    rss = _linux_rss_bytes()
+    # No /proc (unusual): skip the watchdog's check; RLIMIT_AS still enforces the limit on Linux.
+    return rss if rss is not None else 0
 
 
 def _limit_memory(memory_bytes: int) -> None:
-    """Inside the child: hard limit where supported + a watchdog everywhere."""
-    if sys.platform.startswith("linux"):
-        try:
-            resource.setrlimit(resource.RLIMIT_AS, (memory_bytes, memory_bytes))
-        except (ValueError, OSError):
-            pass
+    """Inside the child: a watchdog everywhere (the budget on REAL memory) + a hard limit where
+    supported (a backstop for allocations faster than the watchdog's 50 ms check)."""
 
     def watchdog() -> None:
         while True:
@@ -101,7 +116,17 @@ def _limit_memory(memory_bytes: int) -> None:
                 os._exit(MEMORY_EXIT_CODE)
             time.sleep(0.05)
 
+    # Start the thread BEFORE the hard limit: its stack needs address space too.
     threading.Thread(target=watchdog, daemon=True).start()
+    if sys.platform.startswith("linux"):
+        # RLIMIT_AS counts address space, not memory: after importing PyMuPDF / lxml a child has
+        # already RESERVED more than a typical budget without using it. A limit of just the
+        # budget would fail every allocation, so the backstop is "reserved now + budget".
+        reserved = _linux_statm_bytes(0) or 0
+        try:
+            resource.setrlimit(resource.RLIMIT_AS, (reserved + memory_bytes, reserved + memory_bytes))
+        except (ValueError, OSError):
+            pass
 
 
 def _child_main(conn: Connection, target: Callable[..., Any], args: tuple[Any, ...], memory_bytes: int) -> None:

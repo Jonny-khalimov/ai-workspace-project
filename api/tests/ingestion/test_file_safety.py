@@ -227,6 +227,20 @@ def test_isolated_parse_is_stopped_over_the_memory_limit() -> None:
         run_isolated_blocking(_eat_memory, (), timeout_s=30, memory_mb=300)
 
 
+def _ok() -> str:
+    return "ok"
+
+
+@pytest.mark.slow  # Step 14: >1 s (child process + 700 MB in the parent)
+def test_a_big_parent_does_not_count_against_the_child_budget() -> None:
+    """Regression (CI, Linux): the watchdog read ru_maxrss, the PEAK memory, which Linux carries
+    from parent to child. A parent bigger than the budget (the API with Kiwi loaded, or pytest)
+    made every child exit as "too much memory" at once."""
+    parent_memory = [os.urandom(16 * MB) for _ in range(700 // 16)]  # resident in THIS process
+    assert run_isolated_blocking(_ok, (), timeout_s=30, memory_mb=512) == "ok"
+    assert len(parent_memory) > 0
+
+
 def test_a_crashing_parser_does_not_take_the_api_down() -> None:
     with pytest.raises(ParseResourceError, match="stopped unexpectedly"):
         run_isolated_blocking(_crash, (), timeout_s=30, memory_mb=512)
