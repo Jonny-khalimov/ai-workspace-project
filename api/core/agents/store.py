@@ -62,6 +62,7 @@ class UserInfo:
     org_id: UUID
     email: str | None
     full_name: str | None
+    answer_language: str = "auto"  # Feature 2: profiles.answer_language (auto | ko | en)
 
 
 @dataclass(frozen=True)
@@ -112,13 +113,14 @@ class AgentStore:
     async def user_info(self, claims: Claims) -> UserInfo:
         async with user_connection(self.pool, claims) as conn:
             cur = await conn.execute(
-                "select p.id, p.org_id, p.full_name, u.email from public.org_member_emails() u "
+                "select p.id, p.org_id, p.full_name, p.answer_language, u.email from public.org_member_emails() u "
                 "join public.profiles p on p.id = u.user_id where p.id = auth.uid()"
             )
             row = await cur.fetchone()
         if row is None:
             raise LookupError("profile not found")
-        return UserInfo(user_id=row["id"], org_id=row["org_id"], email=row["email"], full_name=row["full_name"])
+        return UserInfo(user_id=row["id"], org_id=row["org_id"], email=row["email"], full_name=row["full_name"],
+                        answer_language=row["answer_language"])
 
     async def team_ids(self, claims: Claims) -> list[UUID]:
         async with user_connection(self.pool, claims) as conn:
@@ -131,13 +133,20 @@ class AgentStore:
             rows = await cur.fetchall()
         return [Member(user_id=r["user_id"], full_name=r["full_name"], email=r["email"]) for r in rows]
 
-    async def documents(self, claims: Claims, team_ids: list[UUID], limit: int = 50) -> list[DocumentInfo]:
+    async def documents(
+        self, claims: Claims, team_ids: list[UUID], limit: int = 50, *, include_private: bool = False,
+        document_ids: list[UUID] | None = None,
+    ) -> list[DocumentInfo]:
+        """Ready documents the agent may use: team documents of `team_ids`, plus the user's own
+        private documents when asked for (or when the question names them)."""
         async with user_connection(self.pool, claims) as conn:
             cur = await conn.execute(
                 "select id, title, team_id, updated_at, injection_flagged_chunks, injection_scan_status "
                 "from public.documents "
-                "where status = 'ready' and team_id = any(%s) order by updated_at desc limit %s",
-                (team_ids, limit),
+                "where status = 'ready' and ((owner_id is null and team_id = any(%s)) "
+                "  or (owner_id = auth.uid() and (%s or id = any(%s)))) "
+                "order by updated_at desc limit %s",
+                (team_ids, include_private, document_ids or [], limit),
             )
             rows = await cur.fetchall()
         return [

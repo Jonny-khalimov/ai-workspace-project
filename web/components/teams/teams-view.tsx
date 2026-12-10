@@ -6,6 +6,7 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/shell/page-header";
+import { GlossaryCard } from "@/components/teams/glossary-card";
 import { RowsSkeleton } from "@/components/shell/skeletons";
 import {
   AlertDialog,
@@ -137,6 +138,7 @@ export function TeamsView() {
           <TeamsCard teams={data.teams} act={act} />
           <MembersCard members={data.members} teams={data.teams} myId={me.userId} act={act} />
           <EmployeeKeysCard keys={data.keys} teams={data.teams} act={act} reload={load} failText={failText} />
+          <GlossaryCard />
           <DangerZone orgName={me.orgName} />
         </>
       )}

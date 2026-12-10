@@ -38,7 +38,7 @@ from core.email import EmailSender
 from core.llm.gateway import LLMGateway
 from core.llm.types import ChatMessage, JSONResult, LLMResponse, ToolResponse
 from core.rag.citations import Citation, process_citations
-from core.rag.prompt import detect_language
+from core.rag.prompt import Language, detect_language, resolve_language
 from core.rag.service import ChatEvent, friendly_error
 from core.rag.store import AssistantRecord, ChatStore, make_title
 from core.retrieval.query import HistoryMessage
@@ -125,6 +125,8 @@ class AgentTurn:
     run_id: UUID
     history: list[HistoryMessage]
     document_ids: list[UUID] = field(default_factory=list)
+    language: Language | None = None  # Feature 2: None = the language of the question
+    include_private: bool = False  # Feature 2: also use the user's own private documents
 
 
 @dataclass
@@ -137,6 +139,7 @@ class _Segment:
     claims: Claims
     started: float = field(default_factory=time.perf_counter)
     saved: bool = False
+    language: str | None = None  # the answer language (saved on the message for the hover cards)
 
 
 class AgentService:
@@ -171,6 +174,8 @@ class AgentService:
         conversation_id: UUID | None = None,
         *,
         document_ids: list[UUID] | None = None,
+        language: Language | None = None,
+        include_private: bool = False,
     ) -> AgentTurn:
         """Conversation + user message + run row. Raises ConversationNotFoundError before streaming."""
         user = await self.store.user_info(claims)
@@ -185,6 +190,8 @@ class AgentService:
             conversation_title=title, new_conversation=created, user_message_id=user_message_id,
             assistant_message_id=uuid4(), run_id=run_id, history=history,
             document_ids=sorted(set(document_ids or []), key=str),
+            language=language or resolve_language(user.answer_language, question),
+            include_private=include_private,
         )
 
     async def stream(self, turn: AgentTurn) -> AsyncIterator[ChatEvent]:
@@ -196,13 +203,16 @@ class AgentService:
         })
         try:
             ctx, metered = await self._context(turn.claims, turn.user, turn.run_id, turn.conversation_id,
-                                               turn.team_ids, turn.question, turn.document_ids)
+                                               turn.team_ids, turn.question, turn.document_ids,
+                                               language=turn.language, include_private=turn.include_private)
+            segment.language = ctx.language
             actions = wants_action(turn.question)
             tools = READ_TOOLS + (ACTION_TOOLS if actions else [])
             scope = [d for d in ctx.documents if d.id in set(turn.document_ids)]
             canary = new_canary()
             system = system_prompt(user_name=turn.user.full_name, user_email=turn.user.email, members=ctx.members,
-                                   documents=ctx.documents, scope=scope, actions_enabled=actions)
+                                   documents=ctx.documents, scope=scope, actions_enabled=actions,
+                                   language=ctx.language)
             system += canary_instruction(canary)
             messages = [ChatMessage(role="system", content=system)]
             messages += [ChatMessage(role=m.role, content=m.content) for m in turn.history]
@@ -234,7 +244,10 @@ class AgentService:
         })
         try:
             team_ids = await self.store.team_ids(claims)
-            ctx, metered = await self._context(claims, user, run.id, run.conversation_id, team_ids, run.question, [])
+            language = resolve_language(user.answer_language, run.question)  # the current preference
+            ctx, metered = await self._context(claims, user, run.id, run.conversation_id, team_ids, run.question, [],
+                                               language=language)
+            segment.language = ctx.language
         except Exception as err:  # noqa: BLE001
             logger.exception("agent_resume_setup_failed run=%s", run.id)
             async for event in self._fail(segment, err, [], 0, []):
@@ -247,16 +260,18 @@ class AgentService:
 
     async def _context(
         self, claims: Claims, user: UserInfo, run_id: UUID, conversation_id: UUID, team_ids: list[UUID],
-        question: str, document_ids: list[UUID],
+        question: str, document_ids: list[UUID], *, language: Language | None = None, include_private: bool = False,
     ) -> tuple[ToolContext, MeteredGateway]:
         metered = MeteredGateway(self.gateway)
         gateway = cast(LLMGateway, metered)
         ctx = ToolContext(
             run_id=run_id, user_id=user.user_id, user_email=user.email, user_name=user.full_name, org_id=user.org_id,
-            claims=claims, team_ids=team_ids, conversation_id=conversation_id, language=detect_language(question),
+            claims=claims, team_ids=team_ids, conversation_id=conversation_id,
+            language=language or detect_language(question), include_private=include_private,
             pool=self.pool, store=self.store, gateway=gateway, searcher=self.searcher_factory(gateway),
             email=self.email, config=self.config,
-            documents=await self.store.documents(claims, team_ids),
+            documents=await self.store.documents(claims, team_ids, include_private=include_private,
+                                                 document_ids=list(document_ids)),
             members=await self.store.members(claims),
             scope_document_ids=list(document_ids),
         )
@@ -409,6 +424,7 @@ class AgentService:
             "cache_hit": False, "uncited": False, "tokens_in": None, "tokens_out": None, "cost_usd": None,
             "latency_ms": int((time.perf_counter() - segment.started) * 1000), "timings_ms": {},
             "agent": {k: v for k, v in agent.items() if k != "artifacts"},
+            "answer_language": segment.language,
         })
 
     async def _save(
@@ -422,7 +438,7 @@ class AgentService:
             id=segment.assistant_message_id, content=content, status=status,
             citations=[Citation.model_validate(c) for c in citations], model=model,
             latency_ms=int((time.perf_counter() - segment.started) * 1000),
-            metadata={"route": "agent", "agent": agent},
+            metadata={"route": "agent", "agent": agent, "answer_language": segment.language},
         )
         try:
             await self.chat_store.add_assistant_message(segment.claims, segment.conversation_id, record)

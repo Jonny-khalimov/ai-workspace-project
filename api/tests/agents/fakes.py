@@ -94,6 +94,7 @@ class ScriptedModel(LLMProvider):
         return Completion(text=self.texts.pop(0) if self.texts else "요약 [1]", tokens_in=10, tokens_out=5)
 
     async def generate_json(self, model: str, messages: Sequence[ChatMessage], schema: Any, **_: object) -> Completion:  # type: ignore[override]
+        self.generate_prompts.append(list(messages))
         return Completion(text=self.json.pop(0) if self.json else "{}", tokens_in=10, tokens_out=5)
 
 
@@ -143,7 +144,7 @@ class FakeAgentStore:
     async def members(self, claims: dict[str, Any]) -> list[Member]:
         return list(self.members_list)
 
-    async def documents(self, claims: dict[str, Any], team_ids: list[UUID], limit: int = 50) -> list[DocumentInfo]:
+    async def documents(self, claims: dict[str, Any], team_ids: list[UUID], limit: int = 50, **_: Any) -> list[DocumentInfo]:
         return list(self.documents_list)
 
     async def history(self, claims: dict[str, Any], conversation_id: UUID, max_messages: int) -> list[HistoryMessage]:

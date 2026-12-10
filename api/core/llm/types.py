@@ -5,7 +5,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 type Role = Literal["system", "user", "assistant", "tool"]
-type Task = Literal["answer", "fast", "json", "vision", "rerank", "agent", "guard"]
+type Task = Literal["answer", "fast", "json", "vision", "rerank", "agent", "guard", "translate"]
 type EmbedTask = Literal["document", "query"]
 
 

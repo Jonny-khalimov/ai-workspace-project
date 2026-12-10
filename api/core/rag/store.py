@@ -69,6 +69,7 @@ class MessageOut(BaseModel):
     related: list[Citation]  # "not found" answers: the closest passages (not citations)
     uncited: bool
     agent: dict[str, Any] | None = None  # Step 10: agent run (steps, artifacts, approval)
+    answer_language: Literal["ko", "en"] | None = None  # Feature 2: hover cards translate snippets for "en"
     created_at: datetime
 
 
@@ -224,6 +225,7 @@ class PgChatStore:
                 related=[Citation.model_validate(c) for c in (r["metadata"] or {}).get("related", [])],
                 uncited=bool((r["metadata"] or {}).get("uncited", False)),
                 agent=(r["metadata"] or {}).get("agent"),
+                answer_language=(r["metadata"] or {}).get("answer_language"),
                 created_at=r["created_at"],
             )
             for r in rows

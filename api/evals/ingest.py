@@ -97,8 +97,9 @@ class IngestStats:
 
 
 async def ingest(pool: DbPool, gateway: LLMGateway, org_id: UUID, team_id: UUID, user_id: UUID,
-                 ing: IngestionConfig) -> IngestStats:
-    docs = await asyncio.to_thread(chunk_corpus, ing)
+                 ing: IngestionConfig, docs: list[ChunkedDocument] | None = None) -> IngestStats:
+    """`docs`: already chunked documents (default: the whole demo corpus)."""
+    docs = docs if docs is not None else await asyncio.to_thread(chunk_corpus, ing)
     texts = [embedding_text(c, ing.contextual_header) for d in docs for c in d.chunks]
     vectors: list[list[float]] = []
     for batch in gateway.embed_batches(texts):  # batches fit the per-minute token limit

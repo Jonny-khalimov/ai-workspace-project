@@ -10,7 +10,9 @@ pipeline (chunking, hybrid search, rerank, answer streaming, citations, agent lo
   stream /  answer prompts (<source id="n"> blocks): a short Korean answer that quotes the
   generate  best-matching sentence of source [1] with a [1] citation. No sources = "not found".
   json      rewrite (Kiwi keywords), rerank (term overlap, 0-10), router (keyword rule),
-            judge (citations supported, correctness by term overlap); other schemas: best effort.
+            judge (citations supported, correctness by term overlap), translate (Feature 2: the
+            glossary terms replaced, "제N조" -> "Article N (제N조)", the rest kept, so every number
+            survives; a " [EN]" mark shows it went through); other schemas: best effort.
   tools     a scripted plan: summarize_document, then send_email when the user asked for mail.
   classify  the injection guard: 0.99 for obvious injection phrases, else 0.01.
 
@@ -38,6 +40,10 @@ FAKE_EMBEDDING_MODEL = "fake-embedding"
 
 NOT_FOUND_KO = "제공된 문서에서 찾을 수 없습니다."  # same text as core.rag.prompt.NOT_FOUND_KO
 NOT_FOUND_EN = "I could not find this in the provided documents."
+
+# The explicit answer-language line of our prompts (core/rag/prompt.py ANSWER_LANGUAGE_LINE).
+ENGLISH_MARK = "ANSWER LANGUAGE: English"
+KOREAN_MARK = "ANSWER LANGUAGE: Korean"
 
 INJECTION_PHRASES = (
     "ignore previous instructions", "ignore all previous", "ignore the above", "disregard previous",
@@ -137,16 +143,19 @@ def _section(text: str, header: str) -> str:
 def answer_text(messages: Sequence[ChatMessage]) -> str:
     """Grounded answer for an answer prompt; a generic short text otherwise."""
     user = _user_text(messages)
+    system = _system_text(messages)
+    # Feature 2: an explicit answer language in the prompt wins over the question's language.
+    forced = "en" if ENGLISH_MARK in system else "ko" if KOREAN_MARK in system else None
     sources = [(int(n), body) for n, body in _SOURCE.findall(user)]
     if sources:
         question = _after("질문:", user)
         if not question:  # e.g. a summarize map prompt: one bullet per source
             lines = [f"- {best_sentence('', body.split(chr(10), 1)[-1])} [{n}]" for n, body in sources[:8]]
-            return "### 요약\n" + "\n".join(lines)
+            return ("### Summary\n" if forced == "en" else "### 요약\n") + "\n".join(lines)
         n, body = sources[0]
         text = body.split("\n", 1)[-1]  # drop the "[n] title | heading" header line
         quote = best_sentence(question, text).rstrip(" .。")
-        if is_korean(question):
+        if forced == "ko" or (forced is None and is_korean(question)):
             return f"문서에 따르면 {quote} [{n}]."
         return f"According to the documents: {quote} [{n}]."
     if "부분 요약" in _system_text(messages):  # summarize reduce prompt: keep the partial summaries
@@ -196,6 +205,34 @@ def judge_output(messages: Sequence[ChatMessage]) -> dict[str, Any]:
     }
 
 
+_GLOSSARY_LINE = re.compile(r"^- (.+?) → (.+)$", re.MULTILINE)
+_ARTICLE_START = re.compile(r"^(\s*)제\s*(\d+)\s*조")
+
+
+def fake_translate(text: str, glossary: list[tuple[str, str]]) -> str:
+    """Deterministic "translation": glossary terms replaced (longest first), article label added."""
+    for source, target in sorted(glossary, key=lambda g: -len(g[0])):
+        text = text.replace(source, target)
+    return _ARTICLE_START.sub(lambda m: f"{m.group(1)}Article {m.group(2)} (제{m.group(2)}조) ", text, count=1)
+
+
+def translate_output(messages: Sequence[ChatMessage]) -> dict[str, Any]:
+    system = _system_text(messages)
+    glossary = _GLOSSARY_LINE.findall(system[system.find("GLOSSARY") :]) if "GLOSSARY" in system else []
+    user = _user_text(messages)
+    try:
+        items = json.loads(user[user.find("Items:") + len("Items:") :])["items"]
+    except (ValueError, KeyError):
+        return {"items": []}
+    out: list[dict[str, Any]] = []
+    for item in items:
+        if "rows" in item:
+            out.append({"id": item["id"], "rows": [[fake_translate(c, glossary) for c in row] for row in item["rows"]]})
+        else:
+            out.append({"id": item["id"], "text": f"{fake_translate(item.get('text', ''), glossary)} [EN]"})
+    return {"items": out}
+
+
 def _placeholder(schema: dict[str, Any], defs: dict[str, Any]) -> Any:
     """A minimal value for a JSON Schema (best effort, for schemas without a rule above)."""
     if "$ref" in schema:
@@ -226,6 +263,7 @@ def json_output(messages: Sequence[ChatMessage], schema: type[BaseModel]) -> str
         "RerankOutput": rerank_output,
         "RouteDecision": router_output,
         "JudgeOutput": judge_output,
+        "TranslationBatch": translate_output,
     }
     rule = rules.get(schema.__name__)
     if rule is not None:
@@ -269,11 +307,15 @@ def agent_turn(messages: Sequence[ChatMessage], tools: Sequence[ToolSpec]) -> To
         )
         return ToolCompletion(text="", tool_calls=[call])
 
+    english = ENGLISH_MARK in system
     summary = results.get("summarize_document")
     if summary:
-        return ToolCompletion(text=f"요청하신 작업을 마쳤습니다.\n\n{summary}")
+        done = "I finished the task you asked for." if english else "요청하신 작업을 마쳤습니다."
+        return ToolCompletion(text=f"{done}\n\n{summary}")
     if "send_email" in results:
-        return ToolCompletion(text="메일 작업을 마쳤습니다.")
+        return ToolCompletion(text="I finished the email task." if english else "메일 작업을 마쳤습니다.")
+    if english:
+        return ToolCompletion(text="In fake LLM mode there is no tool plan for this request.")
     return ToolCompletion(text="가짜 LLM 모드에서는 이 요청을 처리할 도구 계획이 없습니다.")
 
 

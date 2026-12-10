@@ -34,6 +34,7 @@ export type StoredMessage = {
   related: Citation[];
   uncited: boolean;
   agent: AgentInfo | null; // Step 10: the agent run behind this answer (steps, results, approval)
+  answer_language?: "ko" | "en" | null; // Feature 2: the language this answer was written in
   created_at: string;
 };
 
@@ -79,6 +80,7 @@ export type ChatEvent =
         };
         latency_ms: number;
         timings_ms: Record<string, number>;
+        answer_language?: "ko" | "en";
         agent?: Omit<AgentInfo, "artifacts">;
       };
     }
@@ -94,6 +96,7 @@ export type ChatRequest = {
   team_id?: string;
   document_ids?: string[]; // "ask about this document"
   regenerate?: boolean; // ask the conversation's last question again, skipping the cache
+  include_private?: boolean; // Feature 2: also search my private documents ("Include my documents")
 };
 
 /** Calls onEvent for every SSE event until the stream ends. Abort `signal` to stop (the server saves a partial answer). */

@@ -84,6 +84,9 @@ async def upload_document(
     settings: Annotated[Settings, Depends(get_settings)],
     file: Annotated[UploadFile, File()],
     team_id: Annotated[UUID, Form()],
+    # Feature 2: "private" = My documents (only I can see it, never in team search). team_id is
+    # still required: it anchors the row to one of my teams (foreign keys), nothing more.
+    visibility: Annotated[Literal["team", "private"], Form()] = "team",
 ) -> DocumentOut:
     # 0. One file per request (a form with several "file" fields is refused, not silently cut).
     form = await request.form()
@@ -125,34 +128,34 @@ async def upload_document(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.user_message) from exc
     checksum = sha256_hex(data)
 
-    # 3. Duplicate? Same bytes already in this team -> 409 with the existing id.
+    # 3. Duplicate? Same bytes already in this team (or in my private documents) -> 409.
+    private = visibility == "private"
+    owner_id = user.user_id if private else None
     document_id = uuid4()
-    folder = storage_folder(org_id, team_id, document_id)
+    folder = storage_folder(org_id, team_id, document_id, owner_id)
     file_path = f"{folder}/{safe_storage_name(filename, file_type)}"
     try:
         async with user_connection(pool, user.claims) as conn:
-            cur = await conn.execute(
-                "select id, title from public.documents where team_id = %s and checksum = %s", (team_id, checksum)
-            )
-            existing = await cur.fetchone()
+            existing = await _existing_copy(conn, team_id, checksum, private)
             if existing is None:
                 await conn.execute(
                     """
                     insert into public.documents
                       (id, org_id, team_id, title, file_path, file_type, file_size, mime_type, checksum,
-                       status, processing_stage, uploaded_by)
-                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'uploading', 'uploading', auth.uid())
+                       status, processing_stage, uploaded_by, owner_id)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'uploading', 'uploading', auth.uid(), %s)
                     """,
                     (document_id, org_id, team_id, display_title(filename), file_path, file_type,
-                     len(data), MIME_TYPES[file_type], checksum),
+                     len(data), MIME_TYPES[file_type], checksum, owner_id),
                 )
     except pg_errors.UniqueViolation:  # the same file uploaded twice at the same moment
-        existing = await _find_by_checksum(pool, user, team_id, checksum)
+        existing = await _find_by_checksum(pool, user, team_id, checksum, private)
     if existing is not None:
+        where = "your private documents" if private else "this team"
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             {
-                "message": f"This file is already in this team as '{existing['title']}'.",
+                "message": f"This file is already in {where} as '{existing['title']}'.",
                 "document_id": str(existing["id"]),
             },
         )
@@ -178,12 +181,25 @@ async def upload_document(
     return document
 
 
-async def _find_by_checksum(pool: DbPool, user: CurrentUser, team_id: UUID, checksum: str) -> dict[str, object] | None:
-    async with user_connection(pool, user.claims) as conn:
+async def _existing_copy(conn: DbConnection, team_id: UUID, checksum: str, private: bool) -> dict[str, object] | None:
+    """The same file already uploaded: in this team (team upload) or in MY private documents."""
+    if private:
         cur = await conn.execute(
-            "select id, title from public.documents where team_id = %s and checksum = %s", (team_id, checksum)
+            "select id, title from public.documents where owner_id = auth.uid() and checksum = %s", (checksum,)
         )
-        return await cur.fetchone()
+    else:
+        cur = await conn.execute(
+            "select id, title from public.documents where team_id = %s and checksum = %s and owner_id is null",
+            (team_id, checksum),
+        )
+    return await cur.fetchone()
+
+
+async def _find_by_checksum(
+    pool: DbPool, user: CurrentUser, team_id: UUID, checksum: str, private: bool = False
+) -> dict[str, object] | None:
+    async with user_connection(pool, user.claims) as conn:
+        return await _existing_copy(conn, team_id, checksum, private)
 
 
 # Sort keys the client may ask for -> SQL. A whitelist: user input never becomes SQL text.
@@ -205,9 +221,12 @@ async def list_documents(
     order: Annotated[Literal["asc", "desc"], Query()] = "desc",
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1)] = 20,
+    # Feature 2: "team" = team documents (default), "private" = only MY private documents.
+    scope: Annotated[Literal["team", "private"], Query()] = "team",
 ) -> DocumentPage:
     """One page of documents (server-side filter, sort and pagination). RLS limits the rows to
-    the user's teams, so "all teams" needs no extra filter."""
+    the user's teams (and the user's own private documents), so "all teams" needs no extra
+    filter; `scope` picks team documents OR my private ones, never a mix."""
     page_size = min(page_size, settings.documents_page_size_max)
     pattern = f"%{escape_like(q.strip())}%" if q and q.strip() else None
     direction = "asc" if order == "asc" else "desc"
@@ -215,7 +234,8 @@ async def list_documents(
         cur = await conn.execute(
             f"""
             select {DOCUMENT_COLUMNS}, count(*) over () as total_count from {DOCUMENT_FROM}
-            where (%(team_id)s::uuid is null or d.team_id = %(team_id)s)
+            where {SCOPE_FILTER[scope]}
+              and (%(scope)s = 'private' or %(team_id)s::uuid is null or d.team_id = %(team_id)s)
               and (%(pattern)s::text is null or d.title ilike %(pattern)s)
               and (%(file_type)s::text is null or d.file_type = %(file_type)s)
               and (%(statuses)s::text[] is null or d.status = any(%(statuses)s))
@@ -229,13 +249,20 @@ async def list_documents(
                 "statuses": STATUS_FILTER[doc_status] if doc_status else None,
                 "limit": page_size,
                 "offset": (page - 1) * page_size,
+                "scope": scope,
             },
         )
         rows = await cur.fetchall()
-        total = rows[0]["total_count"] if rows else await _count_documents(conn, team_id, pattern, file_type, doc_status)
+        total = rows[0]["total_count"] if rows else await _count_documents(
+            conn, team_id, pattern, file_type, doc_status, scope
+        )
     return DocumentPage(
         items=[DocumentOut.from_row(r) for r in rows], total=total, page=page, page_size=page_size
     )
+
+
+# Fixed SQL fragments chosen by code (never built from user input).
+SCOPE_FILTER = {"team": "d.owner_id is null", "private": "d.owner_id = auth.uid()"}
 
 
 def escape_like(text: str) -> str:
@@ -244,19 +271,21 @@ def escape_like(text: str) -> str:
 
 
 async def _count_documents(
-    conn: DbConnection, team_id: UUID | None, pattern: str | None, file_type: str | None, doc_status: str | None
+    conn: DbConnection, team_id: UUID | None, pattern: str | None, file_type: str | None, doc_status: str | None,
+    scope: Literal["team", "private"] = "team",
 ) -> int:
     """Total when the requested page is past the end (no rows to read the window count from)."""
     cur = await conn.execute(
-        """
+        f"""
         select count(*) as n from public.documents d
-        where (%(team_id)s::uuid is null or d.team_id = %(team_id)s)
+        where {SCOPE_FILTER[scope]}
+          and (%(scope)s = 'private' or %(team_id)s::uuid is null or d.team_id = %(team_id)s)
           and (%(pattern)s::text is null or d.title ilike %(pattern)s)
           and (%(file_type)s::text is null or d.file_type = %(file_type)s)
           and (%(statuses)s::text[] is null or d.status = any(%(statuses)s))
         """,
         {"team_id": team_id, "pattern": pattern, "file_type": file_type,
-         "statuses": STATUS_FILTER[doc_status] if doc_status else None},
+         "statuses": STATUS_FILTER[doc_status] if doc_status else None, "scope": scope},
     )
     row = await cur.fetchone()
     return int(row["n"]) if row else 0
@@ -264,15 +293,17 @@ async def _count_documents(
 
 @router.get("/suggestions")
 async def question_suggestions(
-    user: User, pool: Pool, team_id: Annotated[UUID | None, Query()] = None, limit: Annotated[int, Query(ge=1, le=8)] = 4
+    user: User, pool: Pool, team_id: Annotated[UUID | None, Query()] = None, limit: Annotated[int, Query(ge=1, le=8)] = 4,
+    language: Annotated[Literal["ko", "en"], Query()] = "ko",
 ) -> SuggestionsOut:
-    """Questions for an empty chat, from the heading titles of the team's ready documents."""
+    """Questions for an empty chat, from the heading titles of the team's ready documents
+    (team documents only). language=en: English questions (Feature 2, no LLM call)."""
     async with user_connection(pool, user.claims) as conn:
         cur = await conn.execute(
             """
             select c.heading_path[cardinality(c.heading_path)] as heading, d.title
             from public.chunks c join public.documents d on d.id = c.document_id
-            where d.status = 'ready' and cardinality(c.heading_path) > 0
+            where d.status = 'ready' and cardinality(c.heading_path) > 0 and d.owner_id is null
               and (%(team_id)s::uuid is null or d.team_id = %(team_id)s)
             order by d.created_at desc, c.chunk_index
             limit 2000
@@ -281,7 +312,7 @@ async def question_suggestions(
         )
         rows = await cur.fetchall()
     titles = sorted({r["title"] for r in rows})
-    return SuggestionsOut(questions=suggest_questions([r["heading"] for r in rows], titles, limit))
+    return SuggestionsOut(questions=suggest_questions([r["heading"] for r in rows], titles, limit, language))
 
 
 @router.post("/bulk-delete")

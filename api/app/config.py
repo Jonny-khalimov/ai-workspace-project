@@ -190,6 +190,13 @@ class Settings(BaseSettings):
     dashboard_error_rate_min_calls: int = 10  # fewer calls in the last hour = no error-rate banner
     dashboard_max_range_days: int = 90
 
+    # --- Document translation (Feature 2) ---
+    translation_budget_ratio: float = 0.8  # share of the smallest "translate" model limit one call may use
+    translation_max_items_per_batch: int = 40
+    translation_max_output_tokens: int = 3000  # reply tokens per call (long replies risk the call timeout)
+    translation_daily_limit: int = 10  # NEW translations per user per day (cached ones don't count)
+    translation_max_calls: int = 150  # refuse a document that would need more calls than this
+
     # --- Semantic answer cache (Step 8) ---
     semantic_cache_enabled: bool = True
     semantic_cache_threshold: float = 0.95  # cosine similarity of the standalone-query embeddings

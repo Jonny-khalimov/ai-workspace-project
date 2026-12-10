@@ -20,6 +20,7 @@ from apps.documents.agent import router as agent_router
 from apps.documents.chat import router as chat_router
 from apps.documents.router import router as documents_router
 from apps.documents.search import router as search_router
+from apps.documents.translation import router as translation_router
 from core.agents.service import open_checkpointer
 from core.db import create_pool
 from core.email import create_email_sender
@@ -98,7 +99,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,  # exact origins from settings; never "*" (checked in production)
     allow_credentials=False,  # we use Bearer tokens in a header, never cookies, for the API
-    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],  # PUT: add a member to a team
     allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
     expose_headers=["Content-Disposition", "Retry-After", "X-Request-ID"],  # file names, 429 waits, error ids
 )
@@ -111,6 +112,7 @@ app.include_router(documents_router)
 app.include_router(search_router)
 app.include_router(chat_router)
 app.include_router(agent_router)
+app.include_router(translation_router)
 app.include_router(teams_router)
 app.include_router(worker_keys_router)
 app.include_router(admin_metrics_router)

@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Download, MessageSquare, RefreshCw, RotateCw, Trash2, TriangleAlert } from "lucide-react";
+import { ArrowLeft, Download, Languages, Lock, MessageSquare, RefreshCw, RotateCw, Trash2, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { ChunkList } from "@/components/documents/chunk-list";
 import { FileIcon, InjectionBadge, StatusBadge, isBusy } from "@/components/documents/document-table";
 import { MarkdownTable } from "@/components/documents/markdown-table";
+import { TranslationView } from "@/components/documents/translation-view";
 import { PageSkeleton } from "@/components/shell/skeletons";
 import {
   AlertDialog,
@@ -42,7 +43,7 @@ import { formatDateTime, useI18n } from "@/lib/i18n";
 import { useWorkspace } from "@/lib/workspace";
 
 const POLL_MS = 2000;
-type Tab = "preview" | "text" | "chunks";
+type Tab = "preview" | "text" | "chunks" | "translation";
 type Load<T> = { status: "loading" } | { status: "ok"; data: T } | { status: "error"; message: string };
 
 /** Load something for the document once it is ready; reloads when `version` changes (after reprocessing). */
@@ -199,6 +200,12 @@ export function DocumentDetail() {
         <div className="flex flex-wrap items-start gap-3">
           <FileIcon type={doc.file_type} className="mt-1.5 size-6" />
           <h1 className="min-w-0 flex-1 text-2xl font-semibold break-words">{doc.title}</h1>
+          {doc.private && (
+            <Badge variant="secondary" title={t("docs.scope.privateHint")} data-testid="private-badge">
+              <Lock />
+              {t("docs.scope.privateBadge")}
+            </Badge>
+          )}
           <InjectionBadge doc={doc} />
           <StatusBadge doc={doc} onRetryIndexing={(d) => run(() => embedDocument(d.id), t("docs.index.started"))} />
         </div>
@@ -225,6 +232,16 @@ export function DocumentDetail() {
           >
             <MessageSquare />
             {t("docs.actions.ask")}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!ready}
+            onClick={() => setPicked({ key: linkKey, tab: "translation" })}
+            data-testid="translate-button"
+          >
+            <Languages />
+            {t("translation.button")}
           </Button>
           <Button
             size="sm"
@@ -264,12 +281,15 @@ export function DocumentDetail() {
         </p>
       ) : (
         <Tabs value={tab} onValueChange={(value) => setPicked({ key: linkKey, tab: value as Tab })}>
-          <TabsList>
+          <TabsList className="max-w-full overflow-x-auto">
             <TabsTrigger value="preview">{t("doc.tabs.preview")}</TabsTrigger>
             <TabsTrigger value="text">{t("doc.tabs.text")}</TabsTrigger>
             <TabsTrigger value="chunks">
               {t("doc.tabs.chunks")}
               {chunks.status === "ok" ? ` (${chunks.data.length})` : ""}
+            </TabsTrigger>
+            <TabsTrigger value="translation" data-testid="translation-tab">
+              {t("translation.tab")}
             </TabsTrigger>
           </TabsList>
 
@@ -290,6 +310,13 @@ export function DocumentDetail() {
             {chunks.status === "loading" && <p className="text-sm text-muted-foreground">{t("common.loading")}</p>}
             {chunks.status === "error" && <p className="text-sm text-destructive">{chunks.message}</p>}
             {chunks.status === "ok" && <ChunkList chunks={chunks.data} focusChunkId={tab === "chunks" ? focusChunk : null} />}
+          </TabsContent>
+          <TabsContent value="translation" className="pt-2">
+            {text.status === "loading" && <p className="text-sm text-muted-foreground">{t("common.loading")}</p>}
+            {text.status === "error" && <p className="text-sm text-destructive">{text.message}</p>}
+            {text.status === "ok" && tab === "translation" && (
+              <TranslationView documentId={doc.id} title={doc.title} version={version} parsed={text.data} />
+            )}
           </TabsContent>
         </Tabs>
       )}

@@ -8,15 +8,20 @@
  */
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+
+import { api } from "@/lib/api";
 
 export type Team = { id: string; name: string };
+/** Feature 2: the language of AI answers (auto = the language of each question). */
+export type AnswerLanguage = "auto" | "ko" | "en";
 export type Me = {
   userId: string;
   email: string | null;
   fullName: string | null;
   role: "admin" | "member";
   orgName: string;
+  answerLanguage: AnswerLanguage;
 };
 
 type Workspace = {
@@ -28,6 +33,9 @@ type Workspace = {
   setTeamId: (id: string | null) => void;
   /** Add the current ?team= to an in-app link. */
   withTeam: (href: string) => string;
+  answerLanguage: AnswerLanguage;
+  /** Saved in profiles.answer_language (per user, every device). */
+  setAnswerLanguage: (value: AnswerLanguage) => Promise<void>;
 };
 
 const STORAGE_KEY = "workspace.team";
@@ -89,7 +97,25 @@ export function WorkspaceProvider({ me, teams, children }: { me: Me; teams: Team
     [teamId],
   );
 
-  const value = useMemo(() => ({ me, teams, teamId, team, setTeamId, withTeam }), [me, teams, teamId, team, setTeamId, withTeam]);
+  const [answerLanguage, setAnswerLanguageState] = useState<AnswerLanguage>(me.answerLanguage);
+  const setAnswerLanguage = useCallback(
+    async (value: AnswerLanguage) => {
+      const previous = answerLanguage;
+      setAnswerLanguageState(value); // optimistic: the menu updates at once
+      try {
+        await api("/me/preferences", { method: "PATCH", json: { answer_language: value } });
+      } catch (err) {
+        setAnswerLanguageState(previous);
+        throw err;
+      }
+    },
+    [answerLanguage],
+  );
+
+  const value = useMemo(
+    () => ({ me, teams, teamId, team, setTeamId, withTeam, answerLanguage, setAnswerLanguage }),
+    [me, teams, teamId, team, setTeamId, withTeam, answerLanguage, setAnswerLanguage],
+  );
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }
 

@@ -215,7 +215,11 @@ def test_chat_endpoint_streams_sse_in_order(monkeypatch: pytest.MonkeyPatch) -> 
     async def teams(pool: object, current: CurrentUser) -> list[Any]:
         return [TEAM]
 
+    async def preference(pool: object, current: CurrentUser) -> str:
+        return "auto"
+
     monkeypatch.setattr(chat_module, "my_team_ids", teams)
+    monkeypatch.setattr(chat_module, "answer_language_preference", preference)
     app.dependency_overrides.update({
         get_current_user: lambda: user, get_pool: lambda: None, get_answer_service: lambda: service,
         # Step 10: these questions are routed to Q&A by the rules, so the agent is never used.

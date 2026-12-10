@@ -100,6 +100,7 @@ class ToolContext:
     documents: list[DocumentInfo] = field(default_factory=list)
     members: list[Member] = field(default_factory=list)
     scope_document_ids: list[UUID] = field(default_factory=list)  # "ask about this document"
+    include_private: bool = False  # Feature 2: the user asked to search their private documents too
     emit: Emit = lambda _name, _data: None
     # Set by the tools node before each call:
     source_offset: int = 0  # a tool numbers its new sources from source_offset + 1
@@ -186,6 +187,19 @@ def clean_schema(model: type[BaseModel]) -> dict[str, Any]:
 
     schema: dict[str, Any] = strip(model.model_json_schema())
     return schema
+
+
+LANGUAGE_NAME_KO = {"ko": "한국어", "en": "영어(English)"}
+# The explicit answer-language line (the same marker as the answer prompt, core/rag/prompt.py).
+ENGLISH_OUTPUT_RULE = (
+    "\nANSWER LANGUAGE: English\n- 출처가 한국어여도 결과는 반드시 영어(English)로 쓰세요. 숫자·날짜·금액은 출처 그대로 쓰고, "
+    "조항 이름은 \"Article 10 (제10조)\"처럼 영어 뒤 괄호에 한국어 원문을 쓰세요. [n] 인용 번호 규칙은 그대로 지키세요."
+)
+
+
+def output_rule(ctx: "ToolContext") -> str:
+    """Extra prompt line for tool prompts (summaries, reports, comparisons) in English mode."""
+    return ENGLISH_OUTPUT_RULE if ctx.language == "en" else ""
 
 
 def ko_en(ctx: ToolContext, ko: str, en: str) -> str:

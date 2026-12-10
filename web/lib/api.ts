@@ -44,6 +44,11 @@ export function toApiError(status: number, body: unknown): ApiError {
   if (friendly) return new ApiError(friendly, status, detail?.code ?? (status === 429 ? "rate_limited" : undefined));
   if (typeof raw === "string") return new ApiError(raw, status);
   if (detail) return new ApiError(detail.message, status, detail.code, detail.document_id);
+  // FastAPI request validation: {"detail": [{"loc": ["body", "team_id"], "msg": "..."}]}
+  if (Array.isArray(raw) && raw.length) {
+    const reasons = raw.map((e: { loc?: unknown[]; msg?: string }) => `${String(e.loc?.at(-1) ?? "?")}: ${e.msg ?? "invalid"}`);
+    return new ApiError(`Invalid request (${reasons.join("; ")})`, status, "validation_error");
+  }
   return new ApiError(`Request failed (HTTP ${status})`, status);
 }
 

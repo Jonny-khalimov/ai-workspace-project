@@ -5,10 +5,17 @@
 
 Article headings (제N조) come first because they make the most precise questions. Picks are
 spread over the list, so four suggestions don't all come from the first page.
+
+English mode (Feature 2), still without an LLM: the HR glossary translates known terms and
+articles get their label:  "제10조(연차휴가)" -> "Tell me about Article 10 (제10조) (annual paid leave)".
 """
 
 import re
 from collections.abc import Sequence
+
+from core.translation.glossary import Glossary
+from core.translation.languages import ENGLISH
+from core.translation.structure import enforce_article_label
 
 ARTICLE = re.compile(r"^제\s*\d+\s*조")
 # Leading numbering like "1.", "1)", "(1)", "가.", "①", "Ⅰ." that reads badly in a question.
@@ -36,7 +43,20 @@ def spread[T](items: Sequence[T], k: int) -> list[T]:
     return [items[int(i * step)] for i in range(k)]
 
 
-def suggest_questions(headings: Sequence[str], titles: Sequence[str] = (), limit: int = 4) -> list[str]:
+def english_heading(heading: str) -> str:
+    """Glossary terms replaced (longest first) and the article label in front."""
+    text = heading
+    for term in Glossary.for_language("en").find(heading):
+        text = text.replace(term.source, term.target)
+    rest = ARTICLE.sub("", text, count=1).strip()
+    if rest.startswith("(") and rest.endswith(")"):
+        rest = f"({rest[1:-1].strip()})"
+    return enforce_article_label(heading, rest, ENGLISH) if ARTICLE.match(heading) else text
+
+
+def suggest_questions(
+    headings: Sequence[str], titles: Sequence[str] = (), limit: int = 4, language: str = "ko"
+) -> list[str]:
     """`headings`: the deepest heading of each chunk, in document order. `titles`: document
     titles (a heading equal to the title is not a useful question)."""
     skip = {" ".join(t.split()) for t in titles}
@@ -51,4 +71,6 @@ def suggest_questions(headings: Sequence[str], titles: Sequence[str] = (), limit
         (articles if ARTICLE.match(text) else others).append(text)
     picked = spread(articles, limit)
     picked += spread(others, limit - len(picked))
+    if language == "en":
+        return [f"Tell me about {english_heading(h)}" for h in picked]
     return [f"{h}에 대해 알려줘" for h in picked]

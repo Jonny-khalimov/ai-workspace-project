@@ -48,6 +48,7 @@ export type UiMessage = {
   error: string | null;
   question: string | null; // for Retry / Regenerate
   agent: UiAgent | null; // only for answers from the agent route
+  answerLanguage: "ko" | "en" | null; // Feature 2: English answers show translated citation snippets
 };
 
 type Props = {
@@ -133,7 +134,7 @@ function AssistantMessage(props: Props) {
             text={m.content}
             renderCitation={(n, key) => {
               const c = byNumber.get(n);
-              return c ? <CitationChip key={key} citation={c} /> : null;
+              return c ? <CitationChip key={key} citation={c} translate={m.answerLanguage === "en"} /> : null;
             }}
           />
           {m.status === "streaming" && <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-foreground/60 align-middle" />}
