@@ -20,7 +20,7 @@ DOCUMENT_COLUMNS = """
     d.id, d.org_id, d.team_id, d.title, d.file_type, d.file_size, d.mime_type, d.status,
     d.processing_stage, d.error_message, d.page_count, d.chunk_count, d.uploaded_by,
     d.embedding_status, d.embedded_chunks, d.embedding_error,
-    d.injection_scan_status, d.injection_flagged_chunks,
+    d.injection_scan_status, d.injection_flagged_chunks, d.owner_id,
     p.full_name as uploaded_by_name, d.created_at, d.updated_at
 """
 DOCUMENT_FROM = "public.documents d left join public.profiles p on p.id = d.uploaded_by"
@@ -48,10 +48,13 @@ class DocumentOut(BaseModel):
     uploaded_by_name: str | None
     created_at: datetime
     updated_at: datetime
+    # Feature 2: "My documents". private = only the owner can see it (team_id is just an anchor).
+    owner_id: UUID | None = None
+    private: bool = False
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> "DocumentOut":
-        return cls.model_validate(row)
+        return cls.model_validate({**row, "private": row.get("owner_id") is not None})
 
 
 class ChunkOut(BaseModel):

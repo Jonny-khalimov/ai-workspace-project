@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Search, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Lock, Search, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -21,11 +21,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ApiError, errorMessage } from "@/lib/api";
 import {
   ALLOWED_TYPES,
   type DocumentItem,
   type DocumentPage,
+  type DocumentScope,
   type FileType,
   MAX_UPLOAD_MB,
   type PrecheckError,
@@ -60,6 +62,8 @@ export function DocumentsView() {
   const { t } = useI18n();
   const { teams, teamId } = useWorkspace();
 
+  // Feature 2: "Team documents" (shared) or "My documents" (private: only I can see them).
+  const [scope, setScope] = useState<DocumentScope>("team");
   // Filters (page goes back to 1 whenever a filter or the team changes).
   const [name, setName] = useState("");
   const q = useDebounced(name, 300);
@@ -67,7 +71,7 @@ export function DocumentsView() {
   const [status, setStatus] = useState<StatusFilter | null>(null);
   const [sort, setSort] = useState<Sort>("created_at_desc");
   const [page, setPage] = useState(1);
-  const filterKey = `${teamId}|${q}|${fileType}|${status}|${sort}`;
+  const filterKey = `${scope}|${teamId}|${q}|${fileType}|${status}|${sort}`;
   const [pageFor, setPageFor] = useState(filterKey);
   if (pageFor !== filterKey) {
     // Reset during render (React's recommended way to reset state when an input changes).
@@ -90,7 +94,7 @@ export function DocumentsView() {
   useEffect(() => {
     let stale = false;
     const [field, order] = splitSort(sort);
-    listDocuments({ teamId, q, fileType, status, sort: field, order, page, pageSize: PAGE_SIZE })
+    listDocuments({ scope, teamId, q, fileType, status, sort: field, order, page, pageSize: PAGE_SIZE })
       .then((result) => {
         if (stale) return;
         setData({ key: requestKey, page: result });
@@ -132,9 +136,13 @@ export function DocumentsView() {
 
   async function handleFiles(files: File[]) {
     const team = targetTeam;
+    const visibility = scope;
     const items: UploadItem[] = files.map((file) => {
       const problem = precheck(file);
-      return { key: ++uploadSeq.current, name: file.name.normalize("NFC"), progress: 0, error: problem && precheckText(problem), done: false };
+      // Every document (also a private one) belongs to one of my teams: without a team, say so
+      // instead of sending a request the API must refuse.
+      const error = !team ? t("errors.noTeams") : problem && precheckText(problem);
+      return { key: ++uploadSeq.current, name: file.name.normalize("NFC"), progress: 0, error, done: false };
     });
     setUploads((prev) => [...items, ...prev].slice(0, 20));
     let ok = 0;
@@ -143,7 +151,7 @@ export function DocumentsView() {
         const item = items[i];
         if (item.error) return;
         try {
-          await uploadDocument(team, file, (p) => updateUpload(item.key, { progress: p }));
+          await uploadDocument(team, file, (p) => updateUpload(item.key, { progress: p }), visibility);
           updateUpload(item.key, { progress: 100, done: true });
           ok += 1;
         } catch (err) {
@@ -224,6 +232,22 @@ export function DocumentsView() {
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 p-4 sm:p-8">
       <PageHeader title={t("docs.title")} subtitle={t("docs.subtitle")} />
 
+      <div className="flex flex-col gap-2">
+        <Tabs value={scope} onValueChange={(v) => setScope(v as DocumentScope)}>
+          <TabsList aria-label={t("docs.scope.label")}>
+            <TabsTrigger value="team" data-testid="scope-team">
+              <Users />
+              {t("docs.scope.team")}
+            </TabsTrigger>
+            <TabsTrigger value="private" data-testid="scope-private">
+              <Lock />
+              {t("docs.scope.private")}
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+        {scope === "private" && <p className="text-xs text-muted-foreground">{t("docs.scope.privateHint")}</p>}
+      </div>
+
       <UploadDropzone
         uploads={uploads}
         onFiles={(files) => void handleFiles(files)}
@@ -231,12 +255,12 @@ export function DocumentsView() {
         teams={teams}
         targetTeamId={targetTeam}
         onTargetTeam={setUploadTeam}
-        pickTeam={teamId === null && teams.length > 1}
+        pickTeam={scope === "team" && teamId === null && teams.length > 1}
       />
 
       <Card>
         <CardHeader>
-          <CardTitle>{t("docs.list.title")}</CardTitle>
+          <CardTitle>{scope === "private" ? t("docs.scope.private") : t("docs.list.title")}</CardTitle>
           <CardDescription>
             {busy ? t("docs.list.refreshing") : current ? t("docs.list.total", { n: current.total }) : t("common.loading")}
           </CardDescription>

@@ -62,6 +62,7 @@ class FakeSearcher:
         self.searches = 0
         self.understood: list[tuple[str, list[HistoryMessage]]] = []
         self.document_scopes: list[list[UUID] | None] = []
+        self.options: list[SearchOptions | None] = []
 
     async def understand(self, query: str, history: Sequence[HistoryMessage] | None = None) -> QueryUnderstanding:
         self.understood.append((query, list(history or [])))
@@ -72,6 +73,7 @@ class FakeSearcher:
                      top_k: int = 5, options: SearchOptions | None = None) -> SearchResponse:
         self.searches += 1
         self.document_scopes.append(list(document_ids) if document_ids else None)
+        self.options.append(options)
         return self.response
 
 
@@ -140,7 +142,7 @@ class MemoryCacheBackend:
         matches = [
             CacheMatch(entry, _cosine(vector, new.embedding))
             for new, entry in self.rows.values()
-            if cache_scope(entry.team_ids, entry.document_ids) == scope and new.embedding_model == embedding_model and self._visible(claims, entry)
+            if cache_scope(new.team_ids, new.document_ids, new.language) == scope and new.embedding_model == embedding_model and self._visible(claims, entry)
         ]
         return sorted(matches, key=lambda m: -m.similarity)[:limit]
 

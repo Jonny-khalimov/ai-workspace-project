@@ -43,7 +43,12 @@ export type DocumentItem = {
   created_at: string;
   injection_scan_status: InjectionScanStatus;
   injection_flagged_chunks: number; // chunks that try to instruct the AI
+  owner_id: string | null; // Feature 2: set = a private "My documents" file (only the owner sees it)
+  private: boolean;
 };
+
+/** Feature 2: team documents (shared) or my private ones ("My documents"). */
+export type DocumentScope = "team" | "private";
 
 export type Block = {
   type: "heading" | "paragraph" | "table" | "list";
@@ -84,6 +89,7 @@ export type ChunkItem = {
 export type DocumentPage = { items: DocumentItem[]; total: number; page: number; page_size: number };
 export type SortKey = "created_at" | "title" | "file_size";
 export type ListParams = {
+  scope?: DocumentScope;
   teamId?: string | null; // null/undefined = all of my teams
   q?: string;
   fileType?: FileType | null;
@@ -99,6 +105,7 @@ export { ApiError };
 export const listDocuments = (p: ListParams = {}) =>
   api<DocumentPage>(
     `/documents${query({
+      scope: p.scope === "private" ? "private" : undefined,
       team_id: p.teamId,
       q: p.q?.trim(),
       file_type: p.fileType,
@@ -138,19 +145,23 @@ export const getFileUrl = (id: string, download = false) =>
   api<{ url: string; expires_in: number }>(`/documents/${id}/file-url${query({ download: download || undefined })}`);
 
 /** Questions for an empty chat, made from heading titles (no LLM call). */
-export const getSuggestions = (teamId: string | null) =>
-  api<{ questions: string[] }>(`/documents/suggestions${query({ team_id: teamId })}`);
+export const getSuggestions = (teamId: string | null, language: "ko" | "en" = "ko") =>
+  api<{ questions: string[] }>(
+    `/documents/suggestions${query({ team_id: teamId, language: language === "en" ? "en" : undefined })}`,
+  );
 
 /** Upload with progress. fetch() can't report upload progress, XMLHttpRequest can. */
 export async function uploadDocument(
   teamId: string,
   file: File,
   onProgress: (percent: number) => void,
+  scope: DocumentScope = "team",
 ): Promise<DocumentItem> {
   const token = await getToken();
   return new Promise((resolve, reject) => {
     const form = new FormData();
     form.append("team_id", teamId);
+    form.append("visibility", scope);
     form.append("file", file, file.name);
 
     const xhr = new XMLHttpRequest();

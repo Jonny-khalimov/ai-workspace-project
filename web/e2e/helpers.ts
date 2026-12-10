@@ -58,3 +58,16 @@ export async function createWorkerKey(page: Page, fullName: string, email: strin
   expect(link).toMatch(new RegExp(`/invite/${key}$`));
   return { key, link };
 }
+
+/** On /workspace/documents (current scope tab): upload a file and wait until it is ready and fully indexed. */
+export async function uploadAndWaitReady(page: Page, file: string): Promise<void> {
+  await expect(page.getByTestId("documents-empty")).toBeVisible(); // hydrated: the input handler is attached
+  await page.getByTestId("upload-input").setInputFiles(file);
+  const row = page.getByTestId("document-row").first();
+  await expect(row).toHaveAttribute("data-status", "ready", { timeout: 60_000 });
+  await expect(async () => {
+    await page.reload();
+    await expect(row).toHaveAttribute("data-status", "ready", { timeout: 2_000 });
+    await expect(row).toHaveAttribute("data-embedding", "done", { timeout: 2_000 });
+  }).toPass({ timeout: 90_000, intervals: [1_000, 2_000, 3_000] });
+}

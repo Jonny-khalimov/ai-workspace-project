@@ -2,7 +2,9 @@
 
 Key   = embedding of the STANDALONE query (after the search rewrite, so "그럼 3년이면요?"
         and "3년 근무하면 연차 며칠?" can share an entry) + the scope: the EXACT set of team
-        ids AND the exact set of documents the question was limited to (none = whole teams).
+        ids AND the exact set of documents the question was limited to (none = whole teams)
+        AND the answer language (Feature 2: a Korean answer is never served to someone who
+        wants English, even for the same question).
 Hit   = same scope AND same embedding model AND cosine similarity >= threshold (0.95)
         AND not expired AND every cited document is unchanged (same updated_at).
 Store = only complete answers with valid citations that came from relevant search results.
@@ -34,11 +36,15 @@ def team_scope(team_ids: Sequence[UUID]) -> str:
     return ",".join(sorted({str(t) for t in team_ids}))
 
 
-def cache_scope(team_ids: Sequence[UUID], document_ids: Sequence[UUID] | None = None) -> str:
-    """The full lookup key: teams AND documents. "docs:*" = not limited to documents, so an
-    answer about ONE document and an answer over the whole team never share an entry."""
+def cache_scope(
+    team_ids: Sequence[UUID], document_ids: Sequence[UUID] | None = None, language: str | None = None
+) -> str:
+    """The full lookup key: teams AND documents AND answer language. "docs:*" = not limited to
+    documents, so an answer about ONE document and an answer over the whole team never share an
+    entry; "lang:en" and "lang:ko" never share one either."""
     docs = ",".join(sorted({str(d) for d in document_ids})) if document_ids else "*"
-    return f"teams:{team_scope(team_ids)}|docs:{docs}"
+    scope = f"teams:{team_scope(team_ids)}|docs:{docs}"
+    return f"{scope}|lang:{language}" if language else scope
 
 
 def should_cache(*, status: str, has_relevant_results: bool, uncited: bool, cache_hit: bool) -> bool:
@@ -76,6 +82,7 @@ class NewCacheEntry:
     model: str | None
     expires_at: datetime
     document_ids: list[UUID] = field(default_factory=list)
+    language: str | None = None  # the answer language, part of the scope
 
 
 @dataclass(frozen=True)
@@ -143,9 +150,10 @@ class SemanticCache:
         team_ids: Sequence[UUID],
         embedding_model: str,
         document_ids: Sequence[UUID] | None = None,
+        language: str | None = None,
     ) -> tuple[CacheHit | None, LookupReport]:
         report = LookupReport()
-        scope = cache_scope(team_ids, document_ids)
+        scope = cache_scope(team_ids, document_ids, language)
         matches = await self.backend.nearest(claims, vector, scope, embedding_model, limit=3)
         if matches:
             report.similarity = round(matches[0].similarity, 4)
@@ -183,6 +191,7 @@ class SemanticCache:
         model: str | None,
         document_ids: Sequence[UUID] | None = None,
         replace: bool = False,
+        language: str | None = None,
     ) -> UUID | None:
         """Save a good answer. replace=True (the user pressed "regenerate") first deletes the
         entries that would have matched this question, so the old answer is not served again."""
@@ -191,7 +200,7 @@ class SemanticCache:
         if not citations or cited - versions.keys():
             return None  # we must know the version of every cited document to invalidate later
         if replace:
-            scope = cache_scope(team_ids, document_ids)
+            scope = cache_scope(team_ids, document_ids, language)
             for match in await self.backend.nearest(claims, embedding, scope, embedding_model, limit=10):
                 if match.similarity >= self.threshold:
                     await self.backend.delete(claims, match.entry.id)
@@ -207,6 +216,7 @@ class SemanticCache:
             model=model,
             expires_at=self._now() + self.ttl,
             document_ids=sorted(set(document_ids or []), key=str),
+            language=language,
         )
         return await self.backend.insert(claims, entry)
 
@@ -292,7 +302,7 @@ class PgCacheBackend:
                 """,
                 (
                     entry.team_ids,
-                    cache_scope(entry.team_ids, entry.document_ids),
+                    cache_scope(entry.team_ids, entry.document_ids, entry.language),
                     entry.document_ids,
                     entry.question,
                     entry.standalone_query,

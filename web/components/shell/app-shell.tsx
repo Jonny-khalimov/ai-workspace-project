@@ -8,6 +8,7 @@ import {
   Languages,
   LogOut,
   Mail,
+  MessageCircleQuestionMark,
   Menu,
   MessagesSquare,
   PanelLeftClose,
@@ -21,6 +22,7 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
+import { toast } from "sonner";
 
 import { DeleteAccountDialog } from "@/components/privacy/delete-dialogs";
 import { Button } from "@/components/ui/button";
@@ -36,10 +38,11 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { type AgentSettings, getAgentSettings } from "@/lib/agent";
-import { type MessageKey, useI18n } from "@/lib/i18n";
+import { errorMessage } from "@/lib/api";
+import { type Locale, type MessageKey, translate, useI18n } from "@/lib/i18n";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
-import { useWorkspace } from "@/lib/workspace";
+import { type AnswerLanguage, useWorkspace } from "@/lib/workspace";
 
 type NavItem = { href: string; label: MessageKey; icon: typeof MessagesSquare; adminOnly?: boolean };
 
@@ -207,9 +210,11 @@ function TeamSwitcher() {
   );
 }
 
+const ANSWER_LANGUAGES: AnswerLanguage[] = ["auto", "ko", "en"];
+
 function UserMenu() {
   const { t, locale, setLocale } = useI18n();
-  const { me } = useWorkspace();
+  const { me, answerLanguage, setAnswerLanguage } = useWorkspace();
   const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
   const [emailMode, setEmailMode] = useState<AgentSettings | null>(null);
@@ -222,6 +227,28 @@ function UserMenu() {
       .then(setEmailMode)
       .catch(() => setEmailMode(null));
   }, []);
+
+  async function saveAnswerLanguage(value: AnswerLanguage) {
+    try {
+      await setAnswerLanguage(value);
+    } catch (err) {
+      toast.error(errorMessage(err, t("common.unknownError")));
+    }
+  }
+
+  // UI language and answer language are separate settings. Switching the UI to English
+  // suggests (never forces) English answers too, e.g. for a foreign worker.
+  function changeLocale(next: Locale) {
+    setLocale(next);
+    if (next === "en" && answerLanguage !== "en") {
+      // `t` still has the old language in this render: translate with the new one.
+      toast(translate(next, "user.suggestEnglishTitle"), {
+        description: translate(next, "user.suggestEnglishBody"),
+        action: { label: translate(next, "user.suggestEnglishAction"), onClick: () => void saveAnswerLanguage("en") },
+        duration: 10_000,
+      });
+    }
+  }
 
   async function logout() {
     setLoggingOut(true);
@@ -259,9 +286,27 @@ function UserMenu() {
             {t("user.language")}
           </DropdownMenuLabel>
           {(["ko", "en"] as const).map((l) => (
-            <DropdownMenuItem key={l} onClick={() => setLocale(l)} closeOnClick={false}>
+            <DropdownMenuItem key={l} onClick={() => changeLocale(l)} closeOnClick={false}>
               <Check className={cn("size-4", locale === l ? "opacity-100" : "opacity-0")} />
               {l === "ko" ? t("user.korean") : t("user.english")}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel className="flex items-center gap-1.5">
+            <MessageCircleQuestionMark className="size-3.5" />
+            {t("user.answerLanguage")}
+          </DropdownMenuLabel>
+          {ANSWER_LANGUAGES.map((l) => (
+            <DropdownMenuItem
+              key={l}
+              onClick={() => void saveAnswerLanguage(l)}
+              closeOnClick={false}
+              data-testid={`answer-language-${l}`}
+            >
+              <Check className={cn("size-4", answerLanguage === l ? "opacity-100" : "opacity-0")} />
+              {t(`user.answer.${l}`)}
             </DropdownMenuItem>
           ))}
         </DropdownMenuGroup>

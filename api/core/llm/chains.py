@@ -56,6 +56,10 @@ def build_chains(
     agent:  Gemini lite models -> GROQ -> rest of GEMINI, tool-capable models only
             (one agent task = several calls with growing prompts: lite models have
             15 RPM / 250K TPM; flash has only 20 requests per DAY, so it is last)
+    translate: Gemini lite models -> GROQ -> rest of GEMINI (Feature 2: document translation).
+            Many batch calls per document with big prompts: flash-lite has 250K TPM and 500 RPD,
+            Groq only 8K TPM, and flash has 20 requests per DAY, so it is the last resort.
+            JSON-capable models only (every batch is a structured JSON reply).
     guard:  the `guard` models (classifiers like Prompt Guard), in their own list. A classifier
             is NEVER part of a chat chain (it returns a score, not an answer), even if its id
             ends up in GROQ_MODEL by mistake; and a chat model is never used as the guard.
@@ -77,6 +81,11 @@ def build_chains(
             for r in [r for r in gemini if is_lite(r.model)] + groq + [r for r in gemini if not is_lite(r.model)]
             + openrouter
             if r.spec.supports_tools
+        ],
+        "translate": [
+            r
+            for r in [r for r in gemini if is_lite(r.model)] + groq + [r for r in gemini if not is_lite(r.model)]
+            if r.spec.supports_json
         ],
         "guard": [
             ModelRef(provider, m, get_spec(m))

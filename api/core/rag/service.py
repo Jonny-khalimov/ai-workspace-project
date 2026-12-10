@@ -39,6 +39,7 @@ from core.observability.prometheus import observe_cache_lookup
 from core.observability.request_context import get_request_id
 from core.observability.usage import UsageContext, summarize_usage, usage_scope
 from core.rag.prompt import (
+    Language,
     PromptSource,
     answer_token_budget,
     build_prompt,
@@ -138,6 +139,15 @@ class Turn:
     history: list[HistoryMessage]
     document_ids: list[UUID] = field(default_factory=list)  # empty = all documents of the teams
     bypass_cache: bool = False  # "regenerate": don't serve a cached answer, replace it instead
+    # Feature 2: the answer language of this turn (None = the language of the question) and
+    # whether the user's private documents are searched too (then the shared cache is skipped:
+    # an answer built from private documents must never be stored where teammates can hit it).
+    language: Language | None = None
+    include_private: bool = False
+
+    @property
+    def answer_language(self) -> Language:
+        return self.language or detect_language(self.question)
 
 
 @dataclass
@@ -231,6 +241,8 @@ class AnswerService:
         *,
         document_ids: Sequence[UUID] | None = None,
         regenerate: bool = False,
+        language: Language | None = None,
+        include_private: bool = False,
     ) -> Turn:
         """Create (or check) the conversation, load its history, save the user message.
         regenerate=True first removes the conversation's last question + answer (they are asked
@@ -258,6 +270,8 @@ class AnswerService:
             history=history,
             document_ids=sorted(set(document_ids or []), key=str),
             bypass_cache=regenerate,
+            language=language,
+            include_private=include_private,
         )
 
     async def answer(
@@ -269,9 +283,12 @@ class AnswerService:
         *,
         document_ids: Sequence[UUID] | None = None,
         regenerate: bool = False,
+        language: Language | None = None,
+        include_private: bool = False,
     ) -> AsyncIterator[ChatEvent]:
         turn = await self.start_turn(
-            question, claims, team_ids, conversation_id, document_ids=document_ids, regenerate=regenerate
+            question, claims, team_ids, conversation_id, document_ids=document_ids, regenerate=regenerate,
+            language=language, include_private=include_private,
         )
         async for event in self.stream(turn):
             yield event
@@ -326,10 +343,12 @@ class AnswerService:
         t = time.perf_counter()
         understanding = await self.searcher.understand(turn.question, history)
         p.track("understand", t)
-        p.metadata.update(standalone_query=understanding.standalone_query, rewrite_status=understanding.rewrite_status)
+        p.metadata.update(standalone_query=understanding.standalone_query, rewrite_status=understanding.rewrite_status,
+                          answer_language=turn.answer_language, include_private=turn.include_private)
+        use_cache = self.cache is not None and not turn.include_private
 
         # ---- semantic cache
-        if (self.cache is not None and understanding.vector is not None and understanding.embedding_model
+        if (use_cache and understanding.vector is not None and understanding.embedding_model
                 and not turn.bypass_cache):
             t = time.perf_counter()
             hit, report = await self._lookup(turn, understanding)
@@ -342,7 +361,9 @@ class AnswerService:
                 return
 
         # ---- search (rewrite + embedding come from the searcher's caches now)
-        options = SearchOptions(rewrite=False if understanding.rewrite_status == "failed" else None)
+        options = SearchOptions(
+            rewrite=False if understanding.rewrite_status == "failed" else None, include_private=turn.include_private
+        )
         search = await self.searcher.search(
             turn.question, turn.claims, turn.team_ids, document_ids=turn.document_ids or None,
             history=history, top_k=cfg.top_k, options=options,
@@ -379,6 +400,7 @@ class AnswerService:
             max_answer_tokens=cfg.max_tokens,
             min_source_chars=cfg.min_source_chars,
             canary=canary,
+            language=turn.answer_language,
         )
         p.sources = built.sources
         p.metadata.update(trimmed=built.report.as_dict(), sources=[str(s.chunk_id) for s in built.sources])
@@ -432,7 +454,7 @@ class AnswerService:
         await self._save(turn, p, "complete", result)
         yield self._done_event(p, "complete", cache_hit=False, uncited=result.uncited)
 
-        if self.cache is not None and understanding.vector is not None and understanding.embedding_model and should_cache(
+        if use_cache and self.cache is not None and understanding.vector is not None and understanding.embedding_model and should_cache(
             status="complete", has_relevant_results=True, uncited=result.uncited, cache_hit=False
         ):
             try:
@@ -449,6 +471,7 @@ class AnswerService:
                     model=p.model,
                     document_ids=turn.document_ids,
                     replace=turn.bypass_cache,
+                    language=turn.answer_language,
                 )
             except Exception:  # noqa: BLE001  (a cache failure must never fail an answer)
                 logger.warning("answer_cache_store_failed", exc_info=True)
@@ -456,7 +479,7 @@ class AnswerService:
     async def _blocked(self, turn: Turn, p: _Progress, answer_chars: int) -> AsyncIterator[ChatEvent]:
         """The canary appeared: replace the answer with a safe message, log a security event."""
         logger.warning("canary_leak conversation=%s model=%s", turn.conversation_id, p.model)
-        message = safe_message(detect_language(turn.question))
+        message = safe_message(turn.answer_language)
         p.parts = [message]
         p.sources = []
         p.metadata["security"] = {"blocked": "canary_leak"}
@@ -474,7 +497,8 @@ class AnswerService:
         assert self.cache is not None and u.vector is not None and u.embedding_model is not None
         try:
             return await self.cache.lookup(
-                turn.claims, u.vector, turn.team_ids, u.embedding_model, document_ids=turn.document_ids
+                turn.claims, u.vector, turn.team_ids, u.embedding_model, document_ids=turn.document_ids,
+                language=turn.answer_language,
             )
         except Exception:  # noqa: BLE001  (no cache is better than no answer)
             logger.warning("answer_cache_lookup_failed", exc_info=True)
@@ -509,7 +533,7 @@ class AnswerService:
         ]
         p.metadata["related"] = [c.model_dump(mode="json") for c in related]
         yield ChatEvent("sources", {"kind": "related", "sources": p.metadata["related"]})
-        message = not_found_message(turn.question)
+        message = not_found_message(turn.question, turn.answer_language)
         p.parts.append(message)
         yield ChatEvent("token", {"text": message})
         result = CitationResult(text=message, citations=[], mapping={}, invalid=[], uncited=False)
@@ -555,6 +579,7 @@ class AnswerService:
             "provider": p.provider,
             "cache_hit": cache_hit,
             "uncited": uncited,
+            "answer_language": p.metadata.get("answer_language"),
             # TOTAL of the whole request (rewrite + embed + rerank + answer ...), see `usage.by_task`
             "tokens_in": usage.tokens_in,
             "tokens_out": usage.tokens_out,

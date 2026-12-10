@@ -6,6 +6,8 @@
 Security: every query runs AS THE USER (RLS) and ALSO filters by the allowed team_ids inside
 the SQL. RLS is the safety net (a bug here still cannot leak another company's data); the
 team filter makes "search only team X" exact, and lets the vector index filter early.
+Feature 2: private documents ("My documents", owner_id set) are NEVER part of team search. They
+are searched only when the user asks for it (include_private) or names the document itself.
 
 Every LLM step can fail without failing the search (graceful degradation):
 rewrite fails -> original query; embedding fails -> keyword only; rerank fails -> fused order.
@@ -93,6 +95,7 @@ class SearchOptions(BaseModel):
     rerank: bool = True
     mode: SearchMode = "hybrid"  # keyword / vector only: for evaluation and debugging
     debug: bool = False  # include the candidates before reranking and other internals
+    include_private: bool = False  # Feature 2: also search the user's OWN private documents
 
 
 class SearchState:
@@ -192,8 +195,17 @@ def _doc_filter(document_ids: Sequence[UUID] | None) -> str:
     return "and c.document_id = any(%(document_ids)s::uuid[])" if document_ids else ""
 
 
+# Which chunks a search may see: team chunks of the allowed teams, plus (only when asked) the
+# user's own private chunks. `c.owner_id = auth.uid()` is checked here too, not only by RLS.
+_SCOPE = (
+    "((c.owner_id is null and c.team_id = any(%(team_ids)s::uuid[])) "
+    "or (%(include_private)s and c.owner_id = auth.uid()))"
+)
+
+
 async def keyword_search(
-    conn: DbConnection, terms: Sequence[str], team_ids: Sequence[UUID], document_ids: Sequence[UUID] | None, limit: int
+    conn: DbConnection, terms: Sequence[str], team_ids: Sequence[UUID], document_ids: Sequence[UUID] | None, limit: int,
+    include_private: bool = False,
 ) -> list[Candidate]:
     """Full-text search over the Kiwi terms, ranked by ts_rank_cd.
 
@@ -212,12 +224,13 @@ async def keyword_search(
         select {_COLUMNS}, ts_rank_cd(c.tsv, q.query) as score
         from q, public.chunks c
         join public.documents d on d.id = c.document_id
-        where c.team_id = any(%(team_ids)s::uuid[]) and d.status = 'ready' and c.tsv @@ q.query
+        where {_SCOPE} and d.status = 'ready' and c.tsv @@ q.query
               {_doc_filter(document_ids)}
         order by score desc, c.chunk_index, c.id
         limit %(limit)s
         """,
-        {"terms": list(terms), "team_ids": list(team_ids), "document_ids": list(document_ids or []), "limit": limit},
+        {"terms": list(terms), "team_ids": list(team_ids), "document_ids": list(document_ids or []), "limit": limit,
+         "include_private": include_private},
     )
     candidates = []
     for rank, row in enumerate(await cur.fetchall(), start=1):
@@ -249,6 +262,7 @@ async def vector_search(
     document_ids: Sequence[UUID] | None,
     limit: int,
     scan: VectorScan,
+    include_private: bool = False,
 ) -> list[Candidate]:
     """Nearest chunks by cosine distance, with the team filter INSIDE the query (pre-filter)."""
     await configure_vector_scan(conn, scan)
@@ -257,7 +271,7 @@ async def vector_search(
         with nearest as materialized (
             select c.id, c.embedding <=> %(vector)s::extensions.vector as distance
             from public.chunks c
-            where c.team_id = any(%(team_ids)s::uuid[]) and c.embedding is not null
+            where {_SCOPE} and c.embedding is not null
                   {_doc_filter(document_ids)}
             order by c.embedding <=> %(vector)s::extensions.vector
             limit %(limit)s
@@ -270,7 +284,7 @@ async def vector_search(
         order by n.distance, c.id
         """,
         {"vector": to_pgvector(vector), "team_ids": list(team_ids),
-         "document_ids": list(document_ids or []), "limit": limit},
+         "document_ids": list(document_ids or []), "limit": limit, "include_private": include_private},
     )
     candidates = []
     for rank, row in enumerate(await cur.fetchall(), start=1):
@@ -388,8 +402,16 @@ class HybridSearcher:
 
             # ---- Stage 2: retrieval (keyword and vector run at the same time)
             use_keyword, use_vector = options.mode in ("hybrid", "keyword"), options.mode in ("hybrid", "vector")
-            keyword_task = self._keyword(terms, team_ids, document_ids, claims, timer) if use_keyword else _empty()
-            vector_task = self._vector(standalone, team_ids, document_ids, claims, timer, warnings) if use_vector else _empty()
+            # A question about named documents may include the user's own private ones (RLS decides
+            # what is visible); otherwise private documents only when the user asked for them.
+            private = options.include_private or bool(document_ids)
+            keyword_task = (
+                self._keyword(terms, team_ids, document_ids, claims, timer, private) if use_keyword else _empty()
+            )
+            vector_task = (
+                self._vector(standalone, team_ids, document_ids, claims, timer, warnings, private)
+                if use_vector else _empty()
+            )
             (keyword, _), (vector, embed_model) = await asyncio.gather(keyword_task, vector_task)
 
             # ---- Stage 3: fusion
@@ -496,19 +518,21 @@ class HybridSearcher:
 
     async def _keyword(
         self, terms: Sequence[str], team_ids: Sequence[UUID], document_ids: Sequence[UUID] | None,
-        claims: dict[str, Any], timer: _Timer,
+        claims: dict[str, Any], timer: _Timer, include_private: bool = False,
     ) -> tuple[list[Candidate], None]:
         t = time.perf_counter()
         with self.gateway.tracer.stage("search.keyword") as span:
             async with user_connection(self.pool, claims) as conn:
-                found = await keyword_search(conn, terms, team_ids, document_ids, self.config.candidates_per_retriever)
+                found = await keyword_search(
+                    conn, terms, team_ids, document_ids, self.config.candidates_per_retriever, include_private
+                )
             span.update(terms=len(terms), hits=len(found))
         timer.track("keyword", t)
         return found, None
 
     async def _vector(
         self, query: str, team_ids: Sequence[UUID], document_ids: Sequence[UUID] | None,
-        claims: dict[str, Any], timer: _Timer, warnings: list[str],
+        claims: dict[str, Any], timer: _Timer, warnings: list[str], include_private: bool = False,
     ) -> tuple[list[Candidate], str | None]:
         t = time.perf_counter()
         with self.gateway.tracer.stage("search.vector") as span:
@@ -525,7 +549,8 @@ class HybridSearcher:
                 if self.state.vector_scan is None:
                     self.state.vector_scan = await detect_vector_scan(conn)
                 found = await vector_search(
-                    conn, vector, team_ids, document_ids, self.config.candidates_per_retriever, self.state.vector_scan
+                    conn, vector, team_ids, document_ids, self.config.candidates_per_retriever, self.state.vector_scan,
+                    include_private,
                 )
             span.update(model=model, embedding_cached=cached, hits=len(found), scan=self.state.vector_scan)
         timer.track("vector", t)

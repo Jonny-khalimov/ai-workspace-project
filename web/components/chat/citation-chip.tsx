@@ -1,12 +1,14 @@
 "use client";
 
 import { PreviewCard } from "@base-ui/react/preview-card";
-import { ChevronRight, FileText } from "lucide-react";
+import { ChevronRight, FileText, Languages, Loader2 } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
 
 import type { Citation } from "@/lib/chat";
 import { useI18n } from "@/lib/i18n";
 import { pageLabel } from "@/lib/search";
+import { type SnippetTranslation, translateSnippet } from "@/lib/translation";
 import { useWorkspace } from "@/lib/workspace";
 
 /** Where a citation opens: the document page decides PDF preview (at the page) vs. Chunks tab. */
@@ -24,15 +26,28 @@ export function headingTrail(c: Citation): string[] {
  * The [n] chip inside an answer. Hover or keyboard focus shows a small card (document,
  * heading path, pages, snippet); clicking opens the source. It is a real link, so it also
  * works with middle-click / "open in new tab".
+ *
+ * Feature 2: in an English answer (`translate`), the citation still points at the KOREAN
+ * original (the legally binding text); the card shows the Korean snippet and, below it, an
+ * English translation fetched the first time the card opens (cached on the server).
  */
-export function CitationChip({ citation: c }: { citation: Citation }) {
+export function CitationChip({ citation: c, translate = false }: { citation: Citation; translate?: boolean }) {
   const { t } = useI18n();
   const { withTeam } = useWorkspace();
   const pages = pageLabel(c.page_start, c.page_end);
   const trail = headingTrail(c);
+  const [english, setEnglish] = useState<SnippetTranslation | "loading" | "error" | null>(null);
+
+  function onOpenChange(open: boolean) {
+    if (!open || !translate || (english !== null && english !== "error")) return;
+    setEnglish("loading");
+    translateSnippet(c.chunk_id)
+      .then(setEnglish)
+      .catch(() => setEnglish("error"));
+  }
 
   return (
-    <PreviewCard.Root>
+    <PreviewCard.Root onOpenChange={onOpenChange}>
       <PreviewCard.Trigger
         delay={150}
         closeDelay={100}
@@ -60,7 +75,25 @@ export function CitationChip({ citation: c }: { citation: Citation }) {
                 ))}
               </p>
             )}
-            <p className="mt-2 line-clamp-4 text-xs leading-relaxed text-muted-foreground">{c.snippet}</p>
+            <p lang="ko" className="mt-2 line-clamp-4 text-xs leading-relaxed text-muted-foreground">{c.snippet}</p>
+            {translate && (
+              <div className="mt-2 border-t pt-2" data-testid="citation-translation">
+                <p className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                  <Languages className="size-3" />
+                  {t("translation.snippetLabel")}
+                </p>
+                {english === "loading" || english === null ? (
+                  <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+                    <Loader2 className="size-3 animate-spin" />
+                    {t("translation.snippetLoading")}
+                  </p>
+                ) : english === "error" ? (
+                  <p className="mt-1 text-xs text-destructive">{t("translation.snippetError")}</p>
+                ) : (
+                  <p lang="en" className="mt-1 line-clamp-5 text-xs leading-relaxed">{english.translation}</p>
+                )}
+              </div>
+            )}
             <p className="mt-2 text-xs text-primary">{t("chat.openSource")} →</p>
           </PreviewCard.Popup>
         </PreviewCard.Positioner>

@@ -41,7 +41,7 @@ SignUp = Callable[..., SignedUpUser]
 Db = psycopg.Connection[DictRow]
 
 # Tables with RLS on and deliberately NO policy: nobody but the backend role may touch them.
-DENY_ALL_TABLES = {"rate_limits", "llm_quota_usage"}
+DENY_ALL_TABLES = {"rate_limits", "llm_quota_usage", "translation_snippets"}  # backend-only (service role)
 # Endpoints that work without logging in (the worker sign-up form's pre-check and invite link).
 PUBLIC_ROUTES = {
     ("GET", "/health"), ("GET", "/ready"), ("POST", "/worker-keys/check"), ("POST", "/worker-keys/preview"),

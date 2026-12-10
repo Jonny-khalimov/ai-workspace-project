@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from core.agents.tools.base import Tool, ToolContext, ToolOutput, ko_en
 from core.rag.prompt import PromptSource, format_source
 from core.rag.service import source_from_result
-from core.retrieval.search import SearchResponse
+from core.retrieval.search import SearchOptions, SearchResponse
 
 
 class SearchArgs(BaseModel):
@@ -40,7 +40,8 @@ def numbered_sources(ctx: ToolContext, response: SearchResponse, top_k: int) -> 
 async def run_search(ctx: ToolContext, args: SearchArgs) -> ToolOutput:
     documents = resolve_documents(ctx, args.document_ids)
     response = await ctx.searcher.search(
-        args.query, ctx.claims, ctx.team_ids, document_ids=documents, top_k=ctx.config.search_top_k
+        args.query, ctx.claims, ctx.team_ids, document_ids=documents, top_k=ctx.config.search_top_k,
+        options=SearchOptions(include_private=ctx.include_private)
     )
     if not response.results or not response.has_relevant_results:
         return ToolOutput(

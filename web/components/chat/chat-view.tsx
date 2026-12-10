@@ -10,6 +10,7 @@ import { ChatMessage, type UiAgent, type UiMessage } from "@/components/chat/cha
 import { ConversationList } from "@/components/chat/conversation-list";
 import { EmptyDocuments, useReadyCount } from "@/components/shell/empty-documents";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -130,6 +131,7 @@ function fromStored(m: StoredMessage, question: string | null, errorText: string
     error: m.status === "error" ? errorText : null,
     question,
     agent: agentFromStored(m.agent),
+    answerLanguage: m.answer_language ?? null,
   };
 }
 
@@ -151,6 +153,7 @@ function newMessage(role: UiMessage["role"], content: string, question: string |
     error: null,
     question,
     agent: null,
+    answerLanguage: null,
   };
 }
 
@@ -158,7 +161,7 @@ const NEAR_BOTTOM_PX = 80;
 
 export function ChatView() {
   const { t, locale } = useI18n();
-  const { teamId } = useWorkspace();
+  const { teamId, answerLanguage } = useWorkspace();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -174,6 +177,8 @@ export function ChatView() {
   const [atBottom, setAtBottom] = useState(true);
   const [scope, setScope] = useState<{ id: string; title: string } | null>(null);
   const [suggestions, setSuggestions] = useState<{ teamId: string | null; questions: string[] } | null>(null);
+  // Feature 2: also search my private documents ("Include my documents"). Off by default.
+  const [includePrivate, setIncludePrivate] = useState(false);
   const readyCount = useReadyCount();
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -205,15 +210,17 @@ export function ChatView() {
   const activeScope = scopeId && scope?.id === scopeId ? scope : null;
 
   // Suggested questions for an empty chat: heading titles of the team's documents (no LLM).
+  // In the answer language ("auto" = the UI language, since that is how the user will ask).
+  const suggestionLanguage = answerLanguage === "auto" ? locale : answerLanguage;
   useEffect(() => {
     let stale = false;
-    getSuggestions(teamId)
+    getSuggestions(teamId, suggestionLanguage)
       .then((r) => !stale && setSuggestions({ teamId, questions: r.questions }))
       .catch(() => !stale && setSuggestions({ teamId, questions: [] }));
     return () => {
       stale = true;
     };
-  }, [teamId]);
+  }, [teamId, suggestionLanguage]);
   const suggested = suggestions?.teamId === teamId ? suggestions.questions : null;
 
   // --- auto-scroll -----------------------------------------------------------------------
@@ -298,6 +305,7 @@ export function ChatView() {
             cacheHit: e.data.cache_hit,
             uncited: e.data.uncited,
             stage: null,
+            answerLanguage: e.data.answer_language ?? null,
           }));
           if (e.data.agent) setAgent((a) => ({ llmCalls: e.data.agent?.llm_calls ?? a.llmCalls }));
           break;
@@ -439,6 +447,7 @@ export function ChatView() {
           team_id: teamId ?? undefined,
           document_ids: activeScope ? [activeScope.id] : undefined,
           regenerate: regenerate || undefined,
+          include_private: includePrivate || undefined,
         },
         onEvent,
         controller.signal,
@@ -695,6 +704,15 @@ export function ChatView() {
               autoFocus
             />
             <div className="flex items-center justify-end gap-2">
+              <label className="mr-auto flex cursor-pointer items-center gap-1.5 px-1 text-xs text-muted-foreground select-none">
+                <Checkbox
+                  checked={includePrivate}
+                  onCheckedChange={(v) => setIncludePrivate(v === true)}
+                  disabled={streaming}
+                  data-testid="include-private"
+                />
+                {t("chat.includePrivate")}
+              </label>
               {streaming ? (
                 <Button size="sm" variant="destructive" onClick={() => abortRef.current?.abort()} aria-keyshortcuts="Escape">
                   <Square />

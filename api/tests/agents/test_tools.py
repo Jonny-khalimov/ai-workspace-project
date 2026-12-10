@@ -225,6 +225,23 @@ async def test_report_has_all_five_sections_and_is_saved() -> None:
     assert "1. 개요" in text and "5. 기대효과" in text and "연차 15일 [1]" in text
 
 
+async def test_english_mode_report_has_english_sections_and_the_language_rule() -> None:
+    from dataclasses import replace
+
+    from core.agents.tools.report import SECTIONS_EN
+
+    draft = {"title": "Annual Leave Report", "overview": "- Leave policy review [1]", "current": "- 15 days [1]",
+             "problems": "- Usage unknown", "improvements": "- Carry-over", "effects": "- Satisfaction"}
+    model = ScriptedModel([], json=[json.dumps(draft)])
+    ctx = replace(ctx_for(model), language="en")
+    out = await run_report(ctx, ReportArgs(topic="연차 제도 개선"))
+    assert out.artifact
+    for _, heading in SECTIONS_EN:
+        assert f"## {heading}" in out.artifact["markdown"]
+    prompt = "\n".join(m.content for m in model.generate_prompts[-1])
+    assert "ANSWER LANGUAGE: English" in prompt and "[n]" in prompt  # citation rule kept
+
+
 async def test_report_without_relevant_sources_refuses() -> None:
     from core.agents.tools.base import ToolError
 

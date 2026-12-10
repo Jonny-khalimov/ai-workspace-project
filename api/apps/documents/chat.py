@@ -31,6 +31,7 @@ from core.llm.gateway import LLMGateway, get_llm_gateway
 from core.rag.cache import PgCacheBackend, SemanticCache
 from core.agents.router import classify
 from core.agents.service import AgentService
+from core.rag.prompt import resolve_language
 from core.rag.service import AnswerConfig, AnswerService
 from core.rag.store import ConversationNotFoundError, ConversationOut, MessageOut, PgChatStore
 from core.ratelimit import RateLimiter, configured_limits, enforce, get_rate_limiter, limit
@@ -52,6 +53,8 @@ class ChatRequest(BaseModel):
     document_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=20)
     # Ask the conversation's last question again: replaces the last answer, skips the cache.
     regenerate: bool = False
+    # Feature 2: "내 문서 포함" / "Include my documents": also search MY private documents.
+    include_private: bool = False
 
 
 class RenameRequest(BaseModel):
@@ -93,17 +96,28 @@ async def my_team_ids(pool: DbPool, user: CurrentUser) -> list[UUID]:
         return [row["team_id"] for row in await cur.fetchall()]
 
 
-async def document_teams(pool: DbPool, user: CurrentUser, document_ids: list[UUID]) -> list[UUID]:
-    """Teams of the given READY documents. 404 if any of them is missing or not visible (RLS)."""
+async def document_teams(pool: DbPool, user: CurrentUser, document_ids: list[UUID]) -> tuple[list[UUID], bool]:
+    """Teams of the given READY documents, and whether any of them is one of MY private
+    documents. 404 if any of them is missing or not visible (RLS: someone else's private
+    document is simply not found)."""
     wanted = set(document_ids)
     async with user_connection(pool, user.claims) as conn:
         cur = await conn.execute(
-            "select id, team_id from public.documents where id = any(%s) and status = 'ready'", (list(wanted),)
+            "select id, team_id, owner_id from public.documents where id = any(%s) and status = 'ready'",
+            (list(wanted),),
         )
         rows = await cur.fetchall()
     if {r["id"] for r in rows} != wanted:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found or not ready.")
-    return sorted({r["team_id"] for r in rows}, key=str)
+    return sorted({r["team_id"] for r in rows}, key=str), any(r["owner_id"] is not None for r in rows)
+
+
+async def answer_language_preference(pool: DbPool, user: CurrentUser) -> str:
+    """profiles.answer_language of the current user (auto | ko | en)."""
+    async with user_connection(pool, user.claims) as conn:
+        cur = await conn.execute("select answer_language from public.profiles where id = auth.uid()")
+        row = await cur.fetchone()
+    return str(row["answer_language"]) if row else "auto"
 
 
 @router.post("/chat", dependencies=[Depends(limit("chat_minute", "chat_day"))])
@@ -124,9 +138,13 @@ async def chat(
     if body.team_id is not None and body.team_id not in my_teams:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "You are not a member of this team.")
     team_ids = [body.team_id] if body.team_id else my_teams
+    include_private = body.include_private
     if body.document_ids:
         # The documents decide the teams: a scoped question works whatever team is selected.
-        team_ids = await document_teams(pool, user, body.document_ids)
+        team_ids, scoped_private = await document_teams(pool, user, body.document_ids)
+        include_private = include_private or scoped_private
+    # Feature 2: the answer language of THIS question (auto = the question's language).
+    language = resolve_language(await answer_language_preference(pool, user), body.message)
     if body.regenerate and body.conversation_id is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "regenerate needs a conversation_id.")
     message = body.message.strip()
@@ -142,6 +160,7 @@ async def chat(
                 await agent.chat_store.delete_last_turn(user.claims, body.conversation_id)
             agent_turn = await agent.start_turn(
                 message, user.claims, team_ids, body.conversation_id, document_ids=body.document_ids,
+                language=language, include_private=include_private,
             )
         except ConversationNotFoundError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found.") from exc
@@ -154,6 +173,7 @@ async def chat(
         turn = await service.start_turn(
             message, user.claims, team_ids, body.conversation_id,
             document_ids=body.document_ids, regenerate=body.regenerate,
+            language=language, include_private=include_private,
         )
     except ConversationNotFoundError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found.") from exc

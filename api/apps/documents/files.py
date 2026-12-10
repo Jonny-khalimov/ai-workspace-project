@@ -86,6 +86,9 @@ def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def storage_folder(org_id: UUID, team_id: UUID, document_id: UUID) -> str:
-    """{org_id}/{team_id}/{document_id}: the Storage policies check the first two parts."""
+def storage_folder(org_id: UUID, team_id: UUID, document_id: UUID, owner_id: UUID | None = None) -> str:
+    """{org_id}/{team_id}/{document_id}: the Storage policies check the first two parts.
+    Private documents (Feature 2): {org_id}/private/{owner_id}/{document_id}, readable only by the owner."""
+    if owner_id is not None:
+        return f"{org_id}/private/{owner_id}/{document_id}"
     return f"{org_id}/{team_id}/{document_id}"

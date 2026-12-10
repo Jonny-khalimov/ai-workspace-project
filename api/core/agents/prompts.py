@@ -32,6 +32,17 @@ AGENT_SYSTEM = """당신은 회사 문서 업무를 돕는 AI 에이전트입니
 사용할 수 있는 문서 (id | 제목 | 수정일):
 {documents}{scope}{actions}"""
 
+# Feature 2: English mode. Overrides the "same language as the user" part of rule 8 and the
+# "Korean business email" part of rule 5; every grounding / citation / safety rule stays as it is.
+ENGLISH_MODE = """
+
+ANSWER LANGUAGE: English
+답변 언어: 사용자의 메시지가 한국어여도 최종 답변, 메일 제목과 본문, 일정 제목과 설명은 모두 영어(English)로 쓰세요 (규칙 5의 "한국어 업무 메일"과 규칙 8의 "같은 언어" 대신 이 규칙을 따르세요). 숫자·날짜·금액은 출처 그대로 쓰고, 조항 이름은 "Article 10 (제10조)"처럼 쓰세요. 출처와 인용 번호 규칙(규칙 1, 2, 3)은 그대로 지키세요."""
+KOREAN_MODE = """
+
+ANSWER LANGUAGE: Korean
+답변 언어: 사용자의 메시지가 영어여도 최종 답변은 한국어로 쓰세요."""
+
 NO_ACTIONS = "\n이번 요청에는 메일/일정 도구가 없습니다. 사용자가 이 메시지에서 메일이나 일정을 요청하지 않았기 때문입니다."
 
 
@@ -44,6 +55,7 @@ def system_prompt(
     scope: list[DocumentInfo],
     actions_enabled: bool,
     now: datetime | None = None,
+    language: str | None = None,
 ) -> str:
     now = (now or datetime.now(SEOUL)).astimezone(SEOUL)
     member_lines = "\n".join(
@@ -64,4 +76,4 @@ def system_prompt(
         documents=doc_lines,
         scope=scope_line,
         actions="" if actions_enabled else NO_ACTIONS,
-    )
+    ) + (ENGLISH_MODE if language == "en" else KOREAN_MODE if language == "ko" else "")
