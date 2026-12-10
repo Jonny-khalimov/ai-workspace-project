@@ -15,21 +15,46 @@ export function newAccount(label: string): Account {
   return { email: `e2e-${label}-${id}@example.com`, fullName: `E2E ${label}`, company: `E2E 회사 ${id}` };
 }
 
-/**
- * Fill and submit the signup form. Without `invite` a company name is sent (new organization);
- * on /signup?invite=... the form has no company field (joins the inviting organization).
- */
-export async function submitSignup(page: Page, account: Account, { invite = false } = {}): Promise<void> {
+/** "회사 등록 (대표/관리자)": creates a new organization; the account is its admin. */
+export async function signUpNewOrg(page: Page, account: Account): Promise<void> {
+  await page.goto("/signup");
+  await page.getByTestId("signup-type-company").click();
+  await expect(page.locator('input[name="worker_key"]')).toHaveCount(0); // the company form takes no key
   await page.locator('input[name="full_name"]').fill(account.fullName);
-  if (!invite) await page.locator('input[name="company_name"]').fill(account.company);
-  else await expect(page.locator('input[name="company_name"]')).toHaveCount(0);
+  await page.locator('input[name="company_name"]').fill(account.company);
   await page.locator('input[name="email"]').fill(account.email);
   await page.locator('input[name="password"]').fill(PASSWORD);
   await page.locator('button[type="submit"]').click();
   await page.waitForURL(/\/workspace\/chat/);
 }
 
-export async function signUpNewOrg(page: Page, account: Account): Promise<void> {
-  await page.goto("/signup");
-  await submitSignup(page, account);
+/**
+ * Fill and submit the "직원 가입" form (already open: /signup with the worker card chosen, or an
+ * invite link). Company and key are only typed when given (an invite link pre-fills them).
+ */
+export async function submitWorkerSignup(
+  page: Page,
+  account: Pick<Account, "email" | "fullName">,
+  { company, key }: { company?: string; key?: string } = {},
+): Promise<void> {
+  await page.locator('input[name="full_name"]').fill(account.fullName);
+  if (company !== undefined) await page.locator('input[name="company_name"]').fill(company);
+  await page.locator('input[name="email"]').fill(account.email);
+  if (key !== undefined) await page.locator('input[name="worker_key"]').fill(key);
+  await page.locator('input[name="password"]').fill(PASSWORD);
+  await page.locator('button[type="submit"]').click();
+}
+
+/** Admin, on /workspace/teams: create an employee key. Returns the key (shown once) and the invite link. */
+export async function createWorkerKey(page: Page, fullName: string, email: string): Promise<{ key: string; link: string }> {
+  await page.locator("#key_full_name").fill(fullName);
+  await page.locator("#key_email").fill(email);
+  await page.getByTestId("create-key").click();
+  const fresh = page.getByTestId("fresh-key");
+  await expect(fresh).toContainText(fullName);
+  const key = (await page.getByTestId("worker-key-secret").textContent()) ?? "";
+  expect(key).toMatch(/^[A-HJKMNP-Z2-9]{3}-[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/);
+  const link = await page.getByTestId("worker-key-link").inputValue();
+  expect(link).toMatch(new RegExp(`/invite/${key}$`));
+  return { key, link };
 }

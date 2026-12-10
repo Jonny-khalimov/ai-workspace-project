@@ -125,7 +125,7 @@ async def _delete_org_files(pool: DbPool, user: CurrentUser, storage: StorageCli
 
 async def _delete_organization(pool: DbPool, org_id: UUID) -> dict[str, int]:
     """Database part: the organization row cascades to teams, memberships, documents, chunks,
-    conversations, messages, invites, profiles, agent data, caches and its security events.
+    conversations, messages, employee keys, profiles, agent data, caches and its security events.
     Then the members' logins are deleted (an account without a profile can't do anything)."""
     async with service_connection(pool) as conn:
         cur = await conn.execute("select id from public.profiles where org_id = %s", (org_id,))
@@ -173,7 +173,7 @@ async def delete_me(body: DeleteMeRequest, user: User, pool: Pool, storage: Stor
         conversations = cur.rowcount
         await conn.execute("delete from public.agent_reports where user_id = %s", (user.user_id,))
         await conn.execute("delete from public.answer_cache where created_by = %s", (user.user_id,))
-        # Cascades: team memberships, remaining agent rows. Sets uploaded_by / invite authors to null.
+        # Cascades: team memberships, remaining agent rows. Sets uploaded_by / key authors to null.
         await conn.execute("delete from public.profiles where id = %s", (user.user_id,))
         await conn.execute("delete from auth.users where id = %s", (user.user_id,))
     await record_security_event(pool, "account_deleted", org_id=me["org_id"], severity="info",

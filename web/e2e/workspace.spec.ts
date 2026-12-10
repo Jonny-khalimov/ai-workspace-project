@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { RULES_DOCX, newAccount, signUpNewOrg, submitSignup } from "./helpers";
+import { RULES_DOCX, createWorkerKey, newAccount, signUpNewOrg, submitWorkerSignup } from "./helpers";
 
 /**
  * One admin's journey through the workspace, in order (later steps need the uploaded document).
@@ -19,7 +19,7 @@ test.afterAll(async () => {
   await page.close();
 });
 
-test("1. sign up with a new organization lands on chat with the empty state", async () => {
+test("1. \"Register a company\" creates a new organization and lands on chat with the empty state", async () => {
   await signUpNewOrg(page, admin);
   await expect(page.getByTestId("empty-documents")).toBeVisible();
   await expect(page.getByTestId("chat-input")).toBeDisabled();
@@ -80,30 +80,83 @@ test("5. the admin dashboard loads with its KPI cards", async () => {
   await expect(page.getByTestId("kpi-card")).toHaveCount(8);
 });
 
-test("6. an invite link lets a second person join the SAME organization", async ({ browser }) => {
+const GENERIC_ERROR = "키, 이메일 또는 회사명이 올바르지 않습니다";
+
+test("6. an employee key's invite link pre-fills the worker form and joins the SAME organization", async ({ browser }) => {
+  const member = newAccount("member");
   await page.goto("/workspace/teams");
-  await page.getByTestId("create-invite").click();
-  const link = await page.getByTestId("invite-link").inputValue();
-  expect(link).toMatch(/\/invite\/[^/]+$/);
+  const { key, link } = await createWorkerKey(page, member.fullName, member.email);
 
   // A separate browser context = a different person (no shared cookies).
   const context = await browser.newContext();
   const guest = await context.newPage();
-  const member = newAccount("member");
   try {
     await guest.goto(link);
-    await guest.getByTestId("invite-signup").click();
-    await guest.waitForURL(/\/signup\?invite=/);
-    await submitSignup(guest, member, { invite: true });
+    await expect(guest.locator('input[name="company_name"]')).toHaveValue(admin.company);
+    await expect(guest.locator('input[name="worker_key"]')).toHaveValue(key);
+    await submitWorkerSignup(guest, member);
+    await guest.waitForURL(/\/workspace\/chat/);
 
     await guest.getByTestId("user-menu").click();
     await expect(guest.getByTestId("user-org")).toContainText(admin.company);
     await expect(guest.getByTestId("user-org")).toContainText("멤버");
+    await guest.keyboard.press("Escape");
+    // A member doesn't see Team management (and the page itself refuses).
+    await expect(guest.locator('a[href="/workspace/teams"]')).toHaveCount(0);
+    await guest.goto("/workspace/teams");
+    await expect(guest.getByText("관리자만 이 페이지를 볼 수 있습니다.")).toBeVisible();
   } finally {
     await context.close();
   }
 
-  // The admin sees the new member in their own organization.
+  // The admin sees the new member and the key as used.
   await page.reload();
-  await expect(page.getByText(member.email)).toBeVisible();
+  await expect(page.getByText(member.email).first()).toBeVisible();
+  await expect(page.locator(`[data-testid="worker-key-row"][data-email="${member.email}"]`)).toHaveAttribute("data-status", "used");
+});
+
+test("7. \"Join as an employee\" by typing the key: a wrong email gets the generic error, the right one joins", async ({ browser }) => {
+  const worker = newAccount("worker");
+  await page.goto("/workspace/teams");
+  const { key } = await createWorkerKey(page, worker.fullName, worker.email);
+
+  const context = await browser.newContext();
+  const guest = await context.newPage();
+  try {
+    await guest.goto("/signup");
+    await guest.getByTestId("signup-type-worker").click();
+    // Lower case, no dashes and "㈜" in front of the company name are all accepted.
+    const typedKey = key.toLowerCase().replaceAll("-", "");
+    await submitWorkerSignup(guest, { ...worker, email: `wrong-${worker.email}` }, { company: `㈜ ${admin.company}`, key: typedKey });
+    await expect(guest.getByTestId("signup-error")).toHaveText(GENERIC_ERROR);
+
+    await submitWorkerSignup(guest, worker);
+    await guest.waitForURL(/\/workspace\/chat/);
+    await guest.getByTestId("user-menu").click();
+    await expect(guest.getByTestId("user-org")).toContainText(admin.company);
+  } finally {
+    await context.close();
+  }
+});
+
+test("8. a revoked key gets the same generic error (form and invite link)", async ({ browser }) => {
+  const late = newAccount("late");
+  await page.goto("/workspace/teams");
+  const { key, link } = await createWorkerKey(page, late.fullName, late.email);
+  const row = page.locator(`[data-testid="worker-key-row"][data-email="${late.email}"]`);
+  await row.getByRole("button", { name: "취소" }).click();
+  await expect(row).toHaveAttribute("data-status", "revoked");
+
+  const context = await browser.newContext();
+  const guest = await context.newPage();
+  try {
+    await guest.goto(link);
+    await expect(guest.getByTestId("invite-invalid")).toBeVisible();
+    await guest.goto("/signup?type=worker");
+    await submitWorkerSignup(guest, late, { company: admin.company, key });
+    await expect(guest.getByTestId("signup-error")).toHaveText(GENERIC_ERROR);
+    await expect(guest).toHaveURL(/\/signup/);
+  } finally {
+    await context.close();
+  }
 });

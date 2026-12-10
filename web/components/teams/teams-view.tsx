@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy, Link2, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Check, Copy, KeyRound, Link2, Pencil, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -23,39 +23,42 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ApiError, errorMessage } from "@/lib/api";
 import { formatDateTime, type MessageKey, useI18n } from "@/lib/i18n";
 import {
-  type Invite,
   type Member,
   type Role,
   type TeamItem,
+  type WorkerKey,
+  type WorkerKeyCreated,
   addMember,
   changeRole,
-  createInvite,
   createTeam,
+  createWorkerKey,
   deleteTeam,
-  listInvites,
   listMembers,
   listTeams,
+  listWorkerKeys,
+  reissueWorkerKey,
   removeMember,
   renameTeam,
-  revokeInvite,
+  revokeWorkerKey,
 } from "@/lib/teams";
 import { useWorkspace } from "@/lib/workspace";
 
 const TEAM_ERRORS = ["general_team_protected", "last_team", "team_has_documents", "last_admin", "duplicate", "not_admin", "forbidden"];
 
-type Data = { teams: TeamItem[]; members: Member[]; invites: Invite[] };
+type Data = { teams: TeamItem[]; members: Member[]; keys: WorkerKey[] };
 
 async function fetchAll(): Promise<Data> {
-  const [teams, members, invites] = await Promise.all([listTeams(), listMembers(), listInvites()]);
-  return { teams, members, invites };
+  const [teams, members, keys] = await Promise.all([listTeams(), listMembers(), listWorkerKeys()]);
+  return { teams, members, keys };
 }
 
 /**
- * Admin screen: teams, people, invite links. The page only hides itself from members for
+ * Admin screen: teams, people, employee keys. The page only hides itself from members for
  * convenience; every rule is enforced again by the API and the database.
  */
 export function TeamsView() {
@@ -133,7 +136,7 @@ export function TeamsView() {
         <>
           <TeamsCard teams={data.teams} act={act} />
           <MembersCard members={data.members} teams={data.teams} myId={me.userId} act={act} />
-          <InvitesCard invites={data.invites} teams={data.teams} act={act} reload={load} failText={failText} />
+          <EmployeeKeysCard keys={data.keys} teams={data.teams} act={act} reload={load} failText={failText} />
           <DangerZone orgName={me.orgName} />
         </>
       )}
@@ -355,75 +358,109 @@ function MembersCard({ members, teams, myId, act }: { members: Member[]; teams: 
   );
 }
 
-// --- invites -------------------------------------------------------------------------------
+// --- employee keys -------------------------------------------------------------------------
 
-function InvitesCard({
-  invites,
+/**
+ * 직원 가입 키: one key per worker, bound to their email. The key is shown once after creating
+ * it (the server keeps only its hash); the list shows status and lets the admin revoke a key or
+ * make a new one for the same person (which also revokes their old open key).
+ */
+function EmployeeKeysCard({
+  keys,
   teams,
   act,
   reload,
   failText,
 }: {
-  invites: Invite[];
+  keys: WorkerKey[];
   teams: TeamItem[];
   act: Act;
   reload: () => Promise<void>;
   failText: (err: unknown) => string;
 }) {
   const { t, locale } = useI18n();
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("member");
   const general = teams.find((team) => team.name === "General");
   const [picked, setPicked] = useState<Set<string>>(() => new Set(general ? [general.id] : []));
   const [creating, setCreating] = useState(false);
-  const [fresh, setFresh] = useState<string | null>(null); // the link is shown once (only its hash is stored)
+  const [fresh, setFresh] = useState<WorkerKeyCreated | null>(null); // shown once: only the hash is stored
   const roles: Record<Role, string> = { admin: t("user.role.admin"), member: t("user.role.member") };
   const teamIds = [...picked].filter((id) => teams.some((team) => team.id === id));
+  // Hide the one-time panel once that key is revoked or replaced (it would show a dead key).
+  const shown = fresh && keys.find((k) => k.id === fresh.key.id)?.status === "unused" ? fresh : null;
 
-  async function copy(url: string) {
+  async function copy(text: string) {
     try {
-      await navigator.clipboard.writeText(url);
-      toast.success(t("teams.inviteCopied"));
+      await navigator.clipboard.writeText(text);
+      toast.success(t("teams.copied"));
     } catch {
       toast.error(t("common.unknownError"));
     }
   }
 
-  async function onCreate() {
+  async function issue(action: () => Promise<WorkerKeyCreated>, done: string): Promise<boolean> {
+    setCreating(true);
+    try {
+      setFresh(await action());
+      toast.success(done);
+      await reload();
+      return true;
+    } catch (err) {
+      toast.error(failText(err));
+      return false;
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function onCreate(e: FormEvent) {
+    e.preventDefault();
     if (teamIds.length === 0) {
       toast.error(t("teams.pickTeam"));
       return;
     }
-    setCreating(true);
-    try {
-      const { url } = await createInvite(role, teamIds);
-      setFresh(url);
-      // Try to copy right away. Browsers may refuse after the await (no fresh click), so a
-      // failure is silent: the link and the "Copy link" button are shown below.
-      const copied = await navigator.clipboard.writeText(url).then(
-        () => true,
-        () => false,
-      );
-      toast.success(copied ? `${t("teams.inviteCreated")} · ${t("teams.inviteCopied")}` : t("teams.inviteCreated"));
-      await reload();
-    } catch (err) {
-      toast.error(failText(err));
-    } finally {
-      setCreating(false);
+    const ok = await issue(
+      () => createWorkerKey({ full_name: fullName.trim(), email: email.trim(), role, team_ids: teamIds }),
+      t("teams.keyCreated"),
+    );
+    if (ok) {
+      setFullName("");
+      setEmail("");
     }
   }
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{t("teams.invites")}</CardTitle>
-        <CardDescription>{t("teams.invitesHint")}</CardDescription>
+        <CardTitle>{t("teams.keys")}</CardTitle>
+        <CardDescription>{t("teams.keysHint")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <div className="flex flex-col gap-3 rounded-lg border p-3">
+        <form onSubmit={(e) => void onCreate(e)} className="flex flex-col gap-3 rounded-lg border p-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="key_full_name">{t("teams.keyFullName")}</Label>
+              <Input id="key_full_name" required maxLength={100} value={fullName} onChange={(e) => setFullName(e.target.value)} />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="key_email">{t("teams.keyEmail")}</Label>
+              <Input
+                id="key_email"
+                type="email"
+                required
+                maxLength={254}
+                autoComplete="off"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
+          </div>
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-muted-foreground">{t("teams.inviteRole")}</span>
+            <span className="text-muted-foreground">{t("teams.keyRole")}</span>
             <Select items={roles} value={role} onValueChange={(v) => v && setRole(v as Role)}>
-              <SelectTrigger size="sm" className="w-28" aria-label={t("teams.inviteRole")}>
+              <SelectTrigger size="sm" className="w-28" aria-label={t("teams.keyRole")}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -433,7 +470,7 @@ function InvitesCard({
             </Select>
           </div>
           <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-            <legend className="mb-1 text-muted-foreground">{t("teams.inviteTeams")}</legend>
+            <legend className="mb-1 text-muted-foreground">{t("teams.keyTeams")}</legend>
             {teams.map((team) => (
               <label key={team.id} className="flex cursor-pointer items-center gap-1.5">
                 <Checkbox
@@ -451,56 +488,86 @@ function InvitesCard({
               </label>
             ))}
           </fieldset>
-          <Button
-            className="w-fit"
-            onClick={() => void onCreate()}
-            disabled={creating || teamIds.length === 0}
-            data-testid="create-invite"
-          >
-            <Link2 />
-            {t("teams.createInvite")}
+          <Button type="submit" className="w-fit" disabled={creating || teamIds.length === 0} data-testid="create-key">
+            <KeyRound />
+            {t("teams.createKey")}
           </Button>
-          {fresh && (
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center gap-2">
-                <Input
-                  readOnly
-                  value={fresh}
-                  onFocus={(e) => e.target.select()}
-                  className="font-mono text-xs"
-                  aria-label={t("teams.invites")}
-                  data-testid="invite-link"
-                />
-                <Button variant="outline" onClick={() => void copy(fresh)}>
-                  <Copy />
-                  {t("teams.inviteCopy")}
-                </Button>
-              </div>
-              <p className="text-xs text-muted-foreground">{t("teams.inviteOnce")}</p>
-            </div>
-          )}
-        </div>
+        </form>
 
-        {invites.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t("teams.noInvites")}</p>
+        {shown && (
+          <div className="flex flex-col gap-2 rounded-lg border border-primary/40 bg-primary/5 p-3" data-testid="fresh-key">
+            <p className="text-sm font-medium">{t("teams.keyFor", { name: shown.key.full_name })}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="rounded-md bg-background px-3 py-2 font-mono text-lg tracking-widest" data-testid="worker-key-secret">
+                {shown.secret}
+              </code>
+              <Button variant="outline" onClick={() => void copy(shown.secret)}>
+                <Copy />
+                {t("teams.copyKey")}
+              </Button>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <Input
+                readOnly
+                value={shown.url}
+                onFocus={(e) => e.target.select()}
+                className="font-mono text-xs"
+                aria-label={t("teams.copyLink")}
+                data-testid="worker-key-link"
+              />
+              <Button variant="outline" onClick={() => void copy(shown.url)}>
+                <Link2 />
+                {t("teams.copyLink")}
+              </Button>
+            </div>
+            <p className="text-xs font-medium">{t("teams.keyOnce")}</p>
+            <p className="text-xs text-muted-foreground">{t("teams.keyHowTo", { email: shown.key.email })}</p>
+          </div>
+        )}
+
+        {keys.length === 0 ? (
+          <p className="text-sm text-muted-foreground">{t("teams.noKeys")}</p>
         ) : (
           <ul className="divide-y rounded-lg border">
-            {invites.map((inv) => (
-              <li key={inv.id} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
-                <Badge variant={inv.status === "valid" ? "default" : "secondary"}>{t(`teams.inviteStatus.${inv.status}`)}</Badge>
-                <span>{roles[inv.role]}</span>
-                <span className="text-muted-foreground">· {inv.team_names.join(", ")}</span>
+            {keys.map((k) => (
+              <li
+                key={k.id}
+                className="flex flex-col gap-1 px-3 py-2 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-2"
+                data-testid="worker-key-row"
+                data-status={k.status}
+                data-email={k.email}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant={k.status === "unused" ? "default" : "secondary"}>{t(`teams.keyStatus.${k.status}`)}</Badge>
+                  <span className="font-medium">{k.full_name}</span>
+                  <span className="text-muted-foreground">{k.email}</span>
+                </div>
                 <span className="text-xs text-muted-foreground">
-                  · {inv.status === "used" && inv.accepted_by_name
-                    ? t("teams.acceptedBy", { name: inv.accepted_by_name })
-                    : t("teams.expires", { date: formatDateTime(inv.expires_at, locale) })}
-                  {inv.created_by_name && ` · ${t("teams.createdBy", { name: inv.created_by_name })}`}
+                  {roles[k.role]} · {k.team_names.join(", ")} ·{" "}
+                  {k.status === "used" && k.used_at
+                    ? t("teams.usedBy", { name: k.used_by_name ?? k.email, date: formatDateTime(k.used_at, locale) })
+                    : t("teams.expires", { date: formatDateTime(k.expires_at, locale) })}
+                  {k.created_by_name && ` · ${t("teams.createdBy", { name: k.created_by_name })}`}
                 </span>
-                {inv.status === "valid" && (
-                  <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void act(() => revokeInvite(inv.id), t("teams.revoked"))}>
-                    {t("teams.revoke")}
-                  </Button>
-                )}
+                <div className="flex gap-1 sm:ml-auto">
+                  {k.status === "unused" && (
+                    <Button size="sm" variant="ghost" onClick={() => void act(() => revokeWorkerKey(k.id), t("teams.revoked"))}>
+                      <X />
+                      {t("teams.revoke")}
+                    </Button>
+                  )}
+                  {k.status !== "used" && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={creating}
+                      onClick={() => void issue(() => reissueWorkerKey(k.id), t("teams.reissued"))}
+                    >
+                      <RotateCcw />
+                      {t("teams.reissue")}
+                    </Button>
+                  )}
+                </div>
               </li>
             ))}
           </ul>

@@ -11,11 +11,11 @@ from app.admin_metrics.router import router as admin_metrics_router
 from app.config import get_settings
 from app.dev_llm import router as dev_llm_router
 from app.health import router as health_router
-from app.invites import router as invites_router
 from app.me import router as me_router
 from app.middleware import RequestContextMiddleware
 from app.privacy import router as privacy_router
 from app.teams import router as teams_router
+from app.worker_keys import router as worker_keys_router
 from apps.documents.agent import router as agent_router
 from apps.documents.chat import router as chat_router
 from apps.documents.router import router as documents_router
@@ -112,7 +112,7 @@ app.include_router(search_router)
 app.include_router(chat_router)
 app.include_router(agent_router)
 app.include_router(teams_router)
-app.include_router(invites_router)
+app.include_router(worker_keys_router)
 app.include_router(admin_metrics_router)
 app.include_router(metrics_router)  # GET /metrics: local only, or with X-Metrics-Token
 if settings.environment == "local":

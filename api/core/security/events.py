@@ -5,7 +5,7 @@
     injection_flagged    Prompt Guard flagged chunks of an uploaded document
     injection_action     the agent proposed an email/calendar action after reading flagged text
     rate_limited         a user hit a rate limit (logged once per window, not per request)
-    invite_failed        an invite link was used but rejected (invalid, expired, used, ...)
+    worker_key_failed    an employee key was rejected (unknown, wrong email/company, expired, ...)
     account_deleted / organization_deleted / retention_purge   privacy operations
 
 Written with the backend's own role (users can't write or delete events); admins read their
@@ -27,7 +27,7 @@ logger = logging.getLogger("security")
 
 type EventType = Literal[
     "canary_leak", "blocked_recipient", "injection_flagged", "injection_action", "rate_limited",
-    "invite_failed", "account_deleted", "organization_deleted", "retention_purge",
+    "worker_key_failed", "account_deleted", "organization_deleted", "retention_purge",
 ]
 type Severity = Literal["info", "warning", "critical"]
 

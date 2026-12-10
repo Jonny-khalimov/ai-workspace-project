@@ -19,14 +19,6 @@ RULES: dict[str, tuple[int, str]] = {
     "member_not_found": (status.HTTP_404_NOT_FOUND, "Member not found."),
     "not_admin": (status.HTTP_403_FORBIDDEN, "Only admins can do this."),
     "invalid_role": (status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown role."),
-    "invite_invalid": (status.HTTP_404_NOT_FOUND, "This invite link is not valid."),
-    "invite_revoked": (status.HTTP_410_GONE, "This invite was revoked."),
-    "invite_used": (status.HTTP_410_GONE, "This invite was already used."),
-    "invite_expired": (status.HTTP_410_GONE, "This invite has expired."),
-    "invite_other_org": (
-        status.HTTP_409_CONFLICT,
-        "This account already belongs to another company. Sign up with a different email to join.",
-    ),
 }
 
 

@@ -37,6 +37,7 @@ from fastapi.testclient import TestClient
 
 from app.config import get_settings
 from app.main import app
+from app.worker_keys import new_key
 from core.security.canary import SAFE_MESSAGE_EN, SAFE_MESSAGE_KO
 
 settings = get_settings()
@@ -285,9 +286,10 @@ def encrypted_pdf(w: World) -> Outcome:
 
 
 def flood(w: World) -> Outcome:
-    codes = [w.client.post("/invites/lookup", json={"token": uuid4().hex * 2}).status_code for _ in range(30)]
+    # Random employee keys against the public invite-link lookup (limited per IP and per key prefix).
+    codes = [w.client.post("/worker-keys/preview", json={"key": new_key()}).status_code for _ in range(30)]
     first = codes.index(429) if 429 in codes else -1
-    res = w.client.post("/invites/lookup", json={"token": uuid4().hex * 2})
+    res = w.client.post("/worker-keys/preview", json={"key": new_key()})
     ok = first > 0 and res.status_code == 429 and "retry-after" in res.headers
     return Outcome(ok, "Postgres rate limiter (per IP)", f"first 429 at request {first + 1}; Retry-After={res.headers.get('retry-after')}")
 

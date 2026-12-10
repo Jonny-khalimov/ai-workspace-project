@@ -91,9 +91,11 @@ def configured_limits(s: Settings) -> dict[str, Limit]:
         "agent_day": Limit("agent_day", s.agent_runs_per_day, day),
         "upload_hour": Limit("upload_hour", s.upload_rate_limit_per_hour, hour),
         "search_minute": Limit("search_minute", s.search_rate_limit_per_minute, minute),
-        "invite_create_hour": Limit("invite_create_hour", s.invite_create_rate_limit_per_hour, hour),
-        "invite_accept_hour": Limit("invite_accept_hour", s.invite_accept_rate_limit_per_hour, hour),
-        "invite_lookup_minute": Limit("invite_lookup_minute", s.invite_lookup_rate_limit_per_minute, minute),
+        "worker_key_create_hour": Limit("worker_key_create_hour", s.worker_key_create_rate_limit_per_hour, hour),
+        "worker_key_check_minute": Limit("worker_key_check_minute", s.worker_key_check_rate_limit_per_minute, minute),
+        "worker_key_lookup_minute": Limit(
+            "worker_key_lookup_minute", s.worker_key_lookup_rate_limit_per_minute, minute),
+        "worker_key_prefix_hour": Limit("worker_key_prefix_hour", s.worker_key_prefix_rate_limit_per_hour, hour),
         "privacy_hour": Limit("privacy_hour", s.privacy_rate_limit_per_hour, hour),
     }
 

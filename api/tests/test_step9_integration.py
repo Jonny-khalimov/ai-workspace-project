@@ -1,5 +1,6 @@
 """Step 9 against the local Supabase stack: column-level RLS on messages, document-scoped chat
-+ cache key, signed URLs, the paged document list, team management rules and invites.
++ cache key, signed URLs, the paged document list and team management rules.
+(Invites were replaced by employee keys: see test_worker_keys_integration.py.)
 
 Run with:  uv run pytest -m integration   (needs `supabase start`)
 """
@@ -25,7 +26,7 @@ from core.rag.cache import PgCacheBackend, SemanticCache
 from core.rag.service import AnswerConfig, AnswerService
 from core.rag.store import PgChatStore
 from core.retrieval.search import SearchResult, SearchScores
-from tests.conftest import SignedUpUser, auth_signup
+from tests.conftest import SignedUpUser
 from tests.fixtures.make_fixtures import make_pdf
 from tests.rag.fakes import FakeSearcher, answer_gateway, response
 from tests.retrieval.fakes import FakeEmbedProvider, fake_vector, make_embed_gateway
@@ -319,7 +320,7 @@ def make_member(admin_db: Db, user: SignedUpUser, org: UUID, team_ids: list[UUID
     return old_org
 
 
-def test_members_cannot_manage_teams_or_invites(client: TestClient, sign_up: SignUp, admin_db: Db) -> None:
+def test_members_cannot_manage_teams(client: TestClient, sign_up: SignUp, admin_db: Db) -> None:
     admin, member = sign_up("Rules Corp"), sign_up("Rules Member")
     general = team_of(admin_db, admin)
     org = org_of(admin_db, general)
@@ -330,21 +331,15 @@ def test_members_cannot_manage_teams_or_invites(client: TestClient, sign_up: Sig
         assert client.patch(f"/teams/{general}", json={"name": "x"}, headers=auth(member)).status_code == 403
         assert client.delete(f"/teams/{general}", headers=auth(member)).status_code == 403
         assert client.put(f"/teams/{general}/members/{member.user_id}", headers=auth(member)).status_code == 403
-        res = client.post("/invites", json={"team_ids": [str(general)]}, headers=auth(member))
-        assert res.status_code == 403
         assert client.get("/members", headers=auth(member)).status_code == 403
         assert client.patch(f"/members/{member.user_id}/role", json={"role": "admin"}, headers=auth(member)).status_code == 403
         # Directly in the database (bypassing our API): refused too.
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             as_user(admin_db, member, "insert into public.teams (org_id, name) values (%s, 'Hack')", (org,))
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            as_user(admin_db, member, "insert into public.invites (org_id, token_hash, team_ids, created_by) "
-                    "values (%s, %s, %s, %s)", (org, "a" * 64, [general], member.user_id))
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
             as_user(admin_db, member, "update public.profiles set role = 'admin' where id = %s", (member.user_id,))
         with pytest.raises(psycopg.Error, match="not_admin"):
             as_user(admin_db, member, "select public.set_member_role(%s, 'admin')", (member.user_id,))
-        assert as_user(admin_db, member, "select * from public.invites") == []
         assert as_user(admin_db, member, "select * from public.org_members()") == []
     finally:
         admin_db.execute("delete from public.organizations where id = %s", (old_org,))
@@ -403,119 +398,3 @@ def test_last_team_cannot_be_deleted_in_the_database(sign_up: SignUp, admin_db: 
     admin_db.execute("update public.teams set name = 'General' where id = %s", (general,))  # superuser: allowed
     with pytest.raises(psycopg.Error, match="general_team_protected"):
         as_user(admin_db, admin, "delete from public.teams where id = %s", (general,))
-
-
-# --- 6. invites ------------------------------------------------------------------------------
-
-
-def create_invite(client: TestClient, admin: SignedUpUser, team_ids: list[UUID], role: str = "member") -> tuple[str, str]:
-    res = client.post("/invites", json={"team_ids": [str(t) for t in team_ids], "role": role}, headers=auth(admin))
-    assert res.status_code == 201, res.text
-    body = res.json()
-    token = body["url"].rsplit("/invite/", 1)[1]
-    return body["invite"]["id"], token
-
-
-def test_invited_user_joins_the_right_org_and_teams_and_sees_only_their_documents(
-    client: TestClient, sign_up: SignUp, admin_db: Db
-) -> None:
-    admin = sign_up("Invite Corp")
-    general = team_of(admin_db, admin)
-    org = org_of(admin_db, general)
-    sales = new_team(admin_db, org, "Sales")
-    admin_db.execute("insert into public.team_members (team_id, user_id) values (%s, %s)", (sales, admin.user_id))
-    add_document(admin_db, general, "경영 비밀")
-    add_document(admin_db, sales, "영업 매뉴얼")
-
-    invite_id, token = create_invite(client, admin, [sales])
-    stored = admin_db.execute("select token_hash from public.invites where id = %s", (invite_id,)).fetchone()
-    assert stored is not None and token not in json.dumps(stored)  # only the hash is stored
-    db_hash = admin_db.execute("select public.invite_token_hash(%s) as h", (token,)).fetchone()
-    assert db_hash is not None and db_hash["h"] == stored["token_hash"]  # Python and SQL agree
-
-    preview = client.post("/invites/lookup", json={"token": token})  # logged out
-    assert preview.status_code == 200
-    assert preview.json() | {"expires_at": None} == {
-        "organization_name": "Invite Corp", "role": "member", "team_names": ["Sales"], "expires_at": None,
-        "status": "valid",
-    }
-
-    orgs_before = admin_db.execute("select count(*) as n from public.organizations").fetchone()
-    invited = sign_up("Ignored Company Name", invite_token=token)
-    orgs_after = admin_db.execute("select count(*) as n from public.organizations").fetchone()
-    assert orgs_before == orgs_after  # NO new organization for the invited user
-
-    profile = admin_db.execute("select org_id, role from public.profiles where id = %s", (invited.user_id,)).fetchone()
-    assert profile == {"org_id": org, "role": "member"}
-    teams = admin_db.execute("select team_id from public.team_members where user_id = %s", (invited.user_id,)).fetchall()
-    assert [t["team_id"] for t in teams] == [sales]
-    meta = admin_db.execute("select raw_user_meta_data from auth.users where id = %s", (invited.user_id,)).fetchone()
-    assert meta is not None and "invite_token" not in meta["raw_user_meta_data"]
-
-    listed = client.get("/documents", headers=auth(invited)).json()
-    assert [d["title"] for d in listed["items"]] == ["영업 매뉴얼"]  # Sales only, not General's
-    me = client.get("/me", headers=auth(invited)).json()
-    assert me["organization"]["id"] == str(org) and [t["name"] for t in me["teams"]] == ["Sales"]
-
-    # The link is single-use.
-    assert client.post("/invites/lookup", json={"token": token}).json()["status"] == "used"
-    reuse = auth_signup(f"test-{uuid4().hex[:12]}@example.com", {"full_name": "x", "invite_token": token})
-    assert reuse.status_code >= 400
-    statuses = {i["id"]: i["status"] for i in client.get("/invites", headers=auth(admin)).json()}
-    assert statuses[invite_id] == "used"
-
-
-def test_expired_revoked_and_unknown_invites_fail(client: TestClient, sign_up: SignUp, admin_db: Db) -> None:
-    admin, joiner = sign_up("Expire Corp"), sign_up("Expire Joiner")
-    general = team_of(admin_db, admin)
-
-    expired_id, expired = create_invite(client, admin, [general])
-    admin_db.execute("update public.invites set expires_at = now() - interval '1 minute' where id = %s", (expired_id,))
-    assert client.post("/invites/lookup", json={"token": expired}).json()["status"] == "expired"
-    res = client.post("/invites/accept", json={"token": expired}, headers=auth(joiner))
-    assert res.status_code == 410 and detail_code(res) == "invite_expired"
-    signup = auth_signup(f"test-{uuid4().hex[:12]}@example.com", {"full_name": "x", "invite_token": expired})
-    assert signup.status_code >= 400  # the trigger refuses: no account, no stray organization
-
-    revoked_id, revoked = create_invite(client, admin, [general])
-    assert client.delete(f"/invites/{revoked_id}", headers=auth(admin)).status_code == 204
-    assert client.delete(f"/invites/{revoked_id}", headers=auth(admin)).status_code == 404  # already revoked
-    res = client.post("/invites/accept", json={"token": revoked}, headers=auth(joiner))
-    assert res.status_code == 410 and detail_code(res) == "invite_revoked"
-
-    res = client.post("/invites/lookup", json={"token": "x" * 43})
-    assert res.status_code == 404
-    assert client.post("/invites/accept", json={"token": "x" * 43}, headers=auth(joiner)).status_code == 404
-
-    # A team of another company can't be put into an invite.
-    other = sign_up("Expire Other")
-    res = client.post("/invites", json={"team_ids": [str(team_of(admin_db, other))]}, headers=auth(admin))
-    assert res.status_code == 403
-    # Max 7 days, even for the database itself.
-    with pytest.raises(psycopg.errors.CheckViolation):
-        admin_db.execute("update public.invites set expires_at = created_at + interval '8 days' where id = %s",
-                         (revoked_id,))
-
-
-def test_logged_in_user_accepts_and_leaves_their_empty_workspace(
-    client: TestClient, sign_up: SignUp, admin_db: Db
-) -> None:
-    admin, solo, busy = sign_up("Accept Corp"), sign_up("Solo Corp"), sign_up("Busy Corp")
-    general = team_of(admin_db, admin)
-    org = org_of(admin_db, general)
-    solo_old_org = org_of(admin_db, team_of(admin_db, solo))
-
-    _, token = create_invite(client, admin, [general], role="admin")
-    res = client.post("/invites/accept", json={"token": token}, headers=auth(solo))
-    assert res.status_code == 200 and res.json()["organization_id"] == str(org)
-    profile = admin_db.execute("select org_id, role from public.profiles where id = %s", (solo.user_id,)).fetchone()
-    assert profile == {"org_id": org, "role": "admin"}
-    gone = admin_db.execute("select count(*) as n from public.organizations where id = %s", (solo_old_org,)).fetchone()
-    assert gone == {"n": 0}  # the empty one-person workspace was removed
-
-    # An account whose company has documents can't be moved (that would lose them).
-    add_document(admin_db, team_of(admin_db, busy), "중요 문서")
-    _, token2 = create_invite(client, admin, [general])
-    res = client.post("/invites/accept", json={"token": token2}, headers=auth(busy))
-    assert res.status_code == 409 and detail_code(res) == "invite_other_org"
-    assert client.post("/invites/lookup", json={"token": token2}).json()["status"] == "valid"  # not used up
