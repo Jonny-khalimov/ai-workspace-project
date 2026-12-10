@@ -1,13 +1,13 @@
 import { Suspense } from "react";
 
-import { AuthForm } from "@/components/auth-form";
+import { LoginForm } from "@/components/login-form";
 
-// The form reads ?invite= (per-request), so it sits inside <Suspense>.
+// The form reads ?deleted=1 (per-request), so it sits inside <Suspense>.
 export default function LoginPage() {
   return (
-    <main className="flex flex-1 items-center justify-center p-8">
+    <main className="flex flex-1 items-center justify-center p-4 sm:p-8">
       <Suspense>
-        <AuthForm mode="login" />
+        <LoginForm />
       </Suspense>
     </main>
   );

@@ -106,9 +106,13 @@ class Settings(BaseSettings):
     # --- Documents UI + teams (Step 9) ---
     signed_url_ttl_s: int = 300  # Storage signed URLs (PDF preview, download) expire after 5 minutes
     documents_page_size_max: int = 100
-    invite_ttl_days: int = 7  # the database refuses more than 7
-    invite_lookup_rate_limit_per_minute: int = 20  # public invite lookups, per client IP
     app_url: str = "http://localhost:3000"  # frontend base URL, used to build invite links
+
+    # --- Employee keys (Feature 1: worker sign-up) ---
+    worker_key_ttl_days: int = 7  # the database refuses more than 7
+    worker_key_check_rate_limit_per_minute: int = 10  # public pre-check, per client IP
+    worker_key_lookup_rate_limit_per_minute: int = 20  # public invite-link lookups, per client IP
+    worker_key_prefix_rate_limit_per_hour: int = 20  # check + lookup, per key prefix (all IPs together)
 
     # --- Agent (Step 10) ---
     agent_max_steps: int = 6  # model decisions per run (each may call tools); then a friendly stop
@@ -146,8 +150,7 @@ class Settings(BaseSettings):
     chat_rate_limit_per_day: int = 200
     agent_runs_per_day: int = 30
     upload_rate_limit_per_hour: int = 30
-    invite_create_rate_limit_per_hour: int = 20
-    invite_accept_rate_limit_per_hour: int = 10
+    worker_key_create_rate_limit_per_hour: int = 20  # new keys per admin
     privacy_rate_limit_per_hour: int = 5  # account / organization deletion, retention runs
     # Input limits
     chat_message_max_chars: int = 2000

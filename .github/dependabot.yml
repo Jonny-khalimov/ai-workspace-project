@@ -12,6 +12,11 @@ updates:
     groups:
       python-minor-patch:
         update-types: [minor, patch]
+    ignore:
+      # google-genai requires tenacity < 9.2.0: a PR bumping it could never be installed.
+      # Remove this when google-genai allows a newer tenacity.
+      - dependency-name: tenacity
+        versions: [">=9.2.0"]
     labels: [dependencies, backend]
 
   - package-ecosystem: npm

@@ -29,7 +29,13 @@ URLs/keys of the earlier one.
    `supabase/migrations/`, tested locally with `supabase db reset` first.
 3. **Auth settings** (Dashboard → Authentication):
    - Email confirmation: **ON** ("Confirm email"). Locally it is off (`supabase/config.jsonc`).
-     The signup form already handles "check your email" (`web/components/auth-form.tsx`).
+     The signup form already handles "check your email" (`web/components/signup-form.tsx`).
+     **This is required for employee keys**: a key is bound to the worker's email, but without
+     confirmation anyone who gets hold of the key (and knows that email and the company name) could
+     sign up with an address they don't own. With confirmation ON the account only becomes usable
+     after a click in a mail sent to that address, so the key ALSO proves the worker controls it.
+     (The key is marked used at sign-up, before confirmation: an unconfirmed sign-up by someone
+     else burns the key, and the admin issues a new one with "New key".)
    - Password rules: minimum length **8**, required characters **letters and digits**
      (the same rule as `supabase/config.jsonc` and the signup form's pattern).
    - URL configuration: Site URL = `https://<your-domain>`; Redirect URLs = `https://<your-domain>/**`.
@@ -208,7 +214,8 @@ Vercel builds `web/` directly. `web/Dockerfile` is only for other hosts and for 
 - [ ] **Smoke test** by hand (the E2E journey): sign up (confirmation mail arrives) → upload the
       취업규칙 DOCX → "Ready / fully indexed" → ask "연차는 며칠이에요?" → answer with a citation →
       click it → the document opens at the chunk → an unanswerable question → "찾을 수 없습니다"
-- [ ] Invite link → a second account joins the same organization
+- [ ] Employee key → a second account ("Join as an employee") joins the same organization, team and
+      role after confirming its email; a wrong email or a revoked key shows the generic error
 - [ ] **Langfuse** (if configured): the smoke-test question appears as a trace with its spans
 - [ ] **Quota**: admin dashboard → model usage shows the calls; no model near its daily limit;
       `llm_calls` rows are being written

@@ -1,4 +1,4 @@
-/** Typed calls for team management and invites (admin screens + the public invite page). */
+/** Typed calls for team management and employee keys (admin screens + the public sign-up forms). */
 
 import { api } from "@/lib/api";
 
@@ -15,27 +15,28 @@ export type Member = {
   created_at: string;
 };
 
-export type InviteStatus = "valid" | "expired" | "revoked" | "used";
+export type KeyStatus = "unused" | "used" | "expired" | "revoked";
 
-export type Invite = {
+export type WorkerKey = {
   id: string;
+  full_name: string;
+  email: string;
   role: Role;
   team_ids: string[];
   team_names: string[];
   created_by_name: string | null;
-  accepted_by_name: string | null;
+  used_by_name: string | null;
+  used_at: string | null;
   created_at: string;
   expires_at: string;
-  status: InviteStatus;
+  revoked_at: string | null;
+  status: KeyStatus;
 };
 
-export type InvitePreview = {
-  organization_name: string;
-  role: Role;
-  team_names: string[];
-  expires_at: string;
-  status: InviteStatus;
-};
+/** The key itself is in `secret`: shown once, the server keeps only its hash. */
+export type WorkerKeyCreated = { key: WorkerKey; secret: string; url: string };
+
+export type NewWorkerKey = { full_name: string; email: string; role: Role; team_ids: string[] };
 
 export const listTeams = () => api<TeamItem[]>("/teams");
 export const createTeam = (name: string) => api<TeamItem>("/teams", { method: "POST", json: { name } });
@@ -50,13 +51,25 @@ export const listMembers = () => api<Member[]>("/members");
 export const changeRole = (userId: string, role: Role) =>
   api<void>(`/members/${userId}/role`, { method: "PATCH", json: { role } });
 
-export const listInvites = () => api<Invite[]>("/invites");
-export const createInvite = (role: Role, teamIds: string[]) =>
-  api<{ invite: Invite; url: string }>("/invites", { method: "POST", json: { role, team_ids: teamIds } });
-export const revokeInvite = (id: string) => api<void>(`/invites/${id}`, { method: "DELETE" });
+export const listWorkerKeys = () => api<WorkerKey[]>("/worker-keys");
+export const createWorkerKey = (body: NewWorkerKey) =>
+  api<WorkerKeyCreated>("/worker-keys", { method: "POST", json: body });
+export const reissueWorkerKey = (id: string) => api<WorkerKeyCreated>(`/worker-keys/${id}/reissue`, { method: "POST" });
+export const revokeWorkerKey = (id: string) => api<void>(`/worker-keys/${id}`, { method: "DELETE" });
 
-/** Public (no login): what the invite page shows before signup. */
-export const lookupInvite = (token: string) =>
-  api<InvitePreview>("/invites/lookup", { method: "POST", json: { token }, auth: false });
-export const acceptInvite = (token: string) =>
-  api<{ organization_id: string }>("/invites/accept", { method: "POST", json: { token } });
+/** Public (no login): the worker form's pre-check. Resolves = OK; any mismatch = ApiError "worker_key_invalid". */
+export const checkWorkerKey = (key: string, email: string, companyName: string) =>
+  api<void>("/worker-keys/check", { method: "POST", json: { key, email, company_name: companyName }, auth: false });
+
+/** Public (no login): the company name for an invite link (/invite/<key>). */
+export const previewWorkerKey = (key: string) =>
+  api<{ organization_name: string }>("/worker-keys/preview", { method: "POST", json: { key }, auth: false });
+
+/** Same rule as the backend (app/worker_keys.py): no 0/O/1/I/L; case, spaces and dashes are optional. */
+const CODE_CHARSET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+export function canonicalKey(typed: string): string | null {
+  const raw = typed.replace(/[-\s]/g, "").toUpperCase();
+  if (raw.length !== 11 || [...raw].some((c) => !CODE_CHARSET.includes(c))) return null;
+  return `${raw.slice(0, 3)}-${raw.slice(3, 7)}-${raw.slice(7)}`;
+}

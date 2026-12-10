@@ -32,7 +32,8 @@ from tests.security.test_guard import INJECTION, FakeGuard, by_content, guard_ga
 from tests.test_documents_integration import auth, team_of
 from tests.test_documents_integration import upload as upload_file
 from tests.test_search_integration import add_chunk, add_document, org_of
-from tests.test_step9_integration import create_invite, detail_code
+from tests.test_step9_integration import detail_code
+from tests.test_worker_keys_integration import add_worker
 
 pytestmark = pytest.mark.integration
 settings = get_settings()
@@ -41,10 +42,10 @@ Db = psycopg.Connection[DictRow]
 
 # Tables with RLS on and deliberately NO policy: nobody but the backend role may touch them.
 DENY_ALL_TABLES = {"rate_limits", "llm_quota_usage"}
-# The only functions an anonymous visitor may call (the public invite page).
-ANON_FUNCTIONS = {"invite_preview", "invite_token_hash"}
-# Endpoints that work without logging in.
-PUBLIC_ROUTES = {("GET", "/health"), ("GET", "/ready"), ("POST", "/invites/lookup")}
+# Endpoints that work without logging in (the worker sign-up form's pre-check and invite link).
+PUBLIC_ROUTES = {
+    ("GET", "/health"), ("GET", "/ready"), ("POST", "/worker-keys/check"), ("POST", "/worker-keys/preview"),
+}
 
 
 @pytest.fixture
@@ -92,7 +93,7 @@ def test_security_definer_functions_pin_search_path(admin_db: Db) -> None:
     assert unpinned == [], f"SECURITY DEFINER without a fixed search_path: {unpinned}"
 
 
-def test_anon_has_no_table_access_and_only_the_invite_functions(admin_db: Db) -> None:
+def test_anon_has_no_table_access_and_no_functions(admin_db: Db) -> None:
     tables = admin_db.execute(
         """
         select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
@@ -108,7 +109,8 @@ def test_anon_has_no_table_access_and_only_the_invite_functions(admin_db: Db) ->
         where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute')
         """
     ).fetchall()
-    assert {f["name"] for f in functions} == ANON_FUNCTIONS
+    # Since Feature 1 not even a preview function: the employee-key check runs through the API.
+    assert {f["name"] for f in functions} == set()
 
 
 def test_logged_in_users_cannot_reach_backend_only_objects(admin_db: Db) -> None:
@@ -324,8 +326,7 @@ def test_last_admin_cannot_leave_a_team_behind_but_a_member_can(
 ) -> None:
     admin = sign_up("Team Inc")
     general = team_of(admin_db, admin)
-    _, token = create_invite(client, admin, [general])
-    member = sign_up("ignored", invite_token=token)
+    member = add_worker(client, sign_up, admin, [general])
     doc_id = upload(client, member, general)
     admin_db.execute(
         "insert into public.conversations (org_id, user_id, title) "
@@ -346,8 +347,7 @@ def test_last_admin_cannot_leave_a_team_behind_but_a_member_can(
 def test_delete_organization_double_confirmation(client: TestClient, sign_up: SignUp, admin_db: Db) -> None:
     admin = sign_up("Delete Org Inc")
     general = team_of(admin_db, admin)
-    _, token = create_invite(client, admin, [general])
-    member = sign_up("ignored", invite_token=token)
+    member = add_worker(client, sign_up, admin, [general])
     upload(client, admin, general)
     org_id = org_of(admin_db, general)
 
@@ -405,15 +405,18 @@ def test_retention_deletes_only_old_conversations(client: TestClient, sign_up: S
 def test_security_events_are_for_admins_of_the_same_org(client: TestClient, sign_up: SignUp, admin_db: Db) -> None:
     admin = sign_up("Audit Inc")
     general = team_of(admin_db, admin)
-    _, token = create_invite(client, admin, [general])
-    member = sign_up("ignored", invite_token=token)
+    member = add_worker(client, sign_up, admin, [general])
     other = sign_up("Other Audit Inc")
-    # A failed invite redemption is an event in the redeemer's organization.
-    bad = client.post("/invites/accept", json={"token": "x" * 43}, headers=auth(member))
-    assert bad.status_code >= 400
-    assert events_of(admin_db, "invite_failed", user_id=member.user_id)
+    # Someone tries this company's key with the wrong email: an event for THIS organization.
+    admin_db.execute("delete from public.rate_limits where bucket like 'worker_key%%'")
+    res = client.post("/worker-keys", headers=auth(admin),
+                      json={"full_name": "x", "email": "right@example.com", "team_ids": [str(general)]})
+    bad = client.post("/worker-keys/check",
+                      json={"key": res.json()["secret"], "email": "wrong@example.com", "company_name": "Audit Inc"})
+    assert bad.status_code == 400
+    assert events_of(admin_db, "worker_key_failed", org_id=org_of(admin_db, general))
 
     seen = client.get("/admin/security-events", headers=auth(admin)).json()
-    assert any(e["type"] == "invite_failed" for e in seen)
+    assert any(e["type"] == "worker_key_failed" for e in seen)
     assert client.get("/admin/security-events", headers=auth(member)).json() == []  # not an admin
     assert client.get("/admin/security-events", headers=auth(other)).json() == []  # other organization

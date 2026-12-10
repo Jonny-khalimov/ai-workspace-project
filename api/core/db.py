@@ -53,16 +53,6 @@ async def user_connection(pool: DbPool, claims: dict[str, Any]) -> AsyncIterator
 
 
 @asynccontextmanager
-async def anon_connection(pool: DbPool) -> AsyncIterator[DbConnection]:
-    """A connection with the `anon` role: what a logged-out visitor may do (almost nothing;
-    only functions explicitly granted to anon, like the invite preview)."""
-    async with pool.connection() as conn, conn.transaction():
-        await conn.execute("set local role anon")
-        await conn.execute("select set_config('request.jwt.claims', '{}', true)")
-        yield conn
-
-
-@asynccontextmanager
 async def service_connection(pool: DbPool) -> AsyncIterator[DbConnection]:
     """A connection with the backend's OWN rights (RLS does not apply), in one transaction.
 

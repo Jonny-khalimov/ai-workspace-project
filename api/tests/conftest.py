@@ -57,13 +57,14 @@ def sign_up(admin_db: psycopg.Connection[DictRow]) -> Iterator[Callable[[str], S
     """Sign up real users through Supabase Auth; delete them (and their orgs) afterwards."""
     created: list[UUID] = []
 
-    def _sign_up(company_name: str, invite_token: str | None = None) -> SignedUpUser:
-        """invite_token: sign up through an invite link (joins the inviter's organization)."""
-        email = f"test-{uuid4().hex[:12]}@example.com"
+    def _sign_up(company_name: str, worker_key: str | None = None, email: str | None = None) -> SignedUpUser:
+        """Without worker_key: "Register a company" (new organization, the user is its admin).
+        With worker_key: "Join as an employee" (email must be the one the key was made for)."""
+        email = email or f"test-{uuid4().hex[:12]}@example.com"
         full_name = f"Tester {company_name}"
-        data = {"full_name": full_name, "company_name": company_name}
-        if invite_token:
-            data["invite_token"] = invite_token
+        data = {"full_name": full_name, "company_name": company_name, "signup_type": "company"}
+        if worker_key:
+            data |= {"signup_type": "worker", "worker_key": worker_key}
         response = auth_signup(email, data)
         response.raise_for_status()
         body = response.json()

@@ -27,7 +27,8 @@ from tests.conftest import SignedUpUser
 from tests.llm.fakes import SPEC, FakeProvider, make_gateway, ref
 from tests.test_documents_integration import auth, team_of
 from tests.test_search_integration import org_of
-from tests.test_step9_integration import as_user, create_invite, detail_code
+from tests.test_step9_integration import as_user, detail_code
+from tests.test_worker_keys_integration import add_worker
 
 pytestmark = pytest.mark.integration
 settings = get_settings()
@@ -51,8 +52,7 @@ def anyio_backend() -> str:
 def admin_and_member(client: TestClient, sign_up: SignUp, admin_db: Db, company: str) -> tuple[SignedUpUser, SignedUpUser, UUID]:
     admin = sign_up(company)
     team = team_of(admin_db, admin)
-    _, token = create_invite(client, admin, [team])
-    member = sign_up("ignored", invite_token=token)
+    member = add_worker(client, sign_up, admin, [team])
     return admin, member, org_of(admin_db, team)
 
 
