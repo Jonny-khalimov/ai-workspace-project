@@ -149,7 +149,7 @@ From `api/.env.example`. **Secret** = only in the host's secret store, never in 
 | `LLM_MODE` | `real` (the image default; `fake` is refused in production) | no |
 | `CORS_ORIGINS` | `["https://<your-domain>"]` (exact https origins, never `*`) | no |
 | `ALLOWED_HOSTS` | `["ai-workspace-api.fly.dev","api.<your-domain>"]` | no |
-| `APP_URL` | `https://<your-domain>` (invite links) | no |
+| `APP_URL` | `https://<your-domain>` (the employee sign-up link `/signup?type=employee`; it never contains a key) | no |
 | `SUPABASE_URL` | `https://<ref>.supabase.co` | no |
 | `SUPABASE_PUBLISHABLE_KEY` | `sb_publishable_...` | no (public) |
 | `DATABASE_URL` | session pooler URL + `?sslmode=require` | **yes** |

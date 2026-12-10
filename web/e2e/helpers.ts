@@ -28,24 +28,33 @@ export async function signUpNewOrg(page: Page, account: Account): Promise<void> 
   await page.waitForURL(/\/workspace\/chat/);
 }
 
+/** The five fields of the "직원 가입" form. */
+export const WORKER_FIELDS = ["full_name", "company_name", "email", "worker_key", "password"] as const;
+
+/** The plain sign-up link opens the employee tab with EVERY field empty (nothing comes from the URL). */
+export async function expectEmptyWorkerForm(page: Page): Promise<void> {
+  await expect(page.getByTestId("signup-type-worker")).toHaveAttribute("data-active", "true");
+  for (const name of WORKER_FIELDS) await expect(page.locator(`input[name="${name}"]`)).toHaveValue("");
+}
+
 /**
- * Fill and submit the "직원 가입" form (already open: /signup with the worker card chosen, or an
- * invite link). Company and key are only typed when given (an invite link pre-fills them).
+ * Fill and submit the "직원 가입" form (already open on the employee tab). The worker always
+ * types everything: the link the admin shares carries no key and no company name.
  */
 export async function submitWorkerSignup(
   page: Page,
   account: Pick<Account, "email" | "fullName">,
-  { company, key }: { company?: string; key?: string } = {},
+  { company, key }: { company: string; key: string },
 ): Promise<void> {
   await page.locator('input[name="full_name"]').fill(account.fullName);
-  if (company !== undefined) await page.locator('input[name="company_name"]').fill(company);
+  await page.locator('input[name="company_name"]').fill(company);
   await page.locator('input[name="email"]').fill(account.email);
-  if (key !== undefined) await page.locator('input[name="worker_key"]').fill(key);
+  await page.locator('input[name="worker_key"]').fill(key);
   await page.locator('input[name="password"]').fill(PASSWORD);
   await page.locator('button[type="submit"]').click();
 }
 
-/** Admin, on /workspace/teams: create an employee key. Returns the key (shown once) and the invite link. */
+/** Admin, on /workspace/teams: create an employee key. Returns the key (shown once) and the plain sign-up link. */
 export async function createWorkerKey(page: Page, fullName: string, email: string): Promise<{ key: string; link: string }> {
   await page.locator("#key_full_name").fill(fullName);
   await page.locator("#key_email").fill(email);
@@ -54,8 +63,11 @@ export async function createWorkerKey(page: Page, fullName: string, email: strin
   await expect(fresh).toContainText(fullName);
   const key = (await page.getByTestId("worker-key-secret").textContent()) ?? "";
   expect(key).toMatch(/^[A-HJKMNP-Z2-9]{3}-[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/);
-  const link = await page.getByTestId("worker-key-link").inputValue();
-  expect(link).toMatch(new RegExp(`/invite/${key}$`));
+  await expect(page.getByTestId("copy-key")).toBeVisible();
+  const link = (await page.getByTestId("copy-signup-link").getAttribute("data-link")) ?? "";
+  // A plain link: the same for every worker, with no key and no company name in it.
+  expect(link).toMatch(/\/signup\?type=employee$/);
+  expect(link).not.toContain(key);
   return { key, link };
 }
 

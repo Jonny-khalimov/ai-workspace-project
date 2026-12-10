@@ -106,13 +106,12 @@ class Settings(BaseSettings):
     # --- Documents UI + teams (Step 9) ---
     signed_url_ttl_s: int = 300  # Storage signed URLs (PDF preview, download) expire after 5 minutes
     documents_page_size_max: int = 100
-    app_url: str = "http://localhost:3000"  # frontend base URL, used to build invite links
+    app_url: str = "http://localhost:3000"  # frontend base URL, used to build the employee sign-up link
 
     # --- Employee keys (Feature 1: worker sign-up) ---
     worker_key_ttl_days: int = 7  # the database refuses more than 7
     worker_key_check_rate_limit_per_minute: int = 10  # public pre-check, per client IP
-    worker_key_lookup_rate_limit_per_minute: int = 20  # public invite-link lookups, per client IP
-    worker_key_prefix_rate_limit_per_hour: int = 20  # check + lookup, per key prefix (all IPs together)
+    worker_key_prefix_rate_limit_per_hour: int = 20  # pre-checks per key prefix (all IPs together)
 
     # --- Agent (Step 10) ---
     agent_max_steps: int = 6  # model decisions per run (each may call tools); then a friendly stop

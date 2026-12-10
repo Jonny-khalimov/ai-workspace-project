@@ -286,10 +286,13 @@ def encrypted_pdf(w: World) -> Outcome:
 
 
 def flood(w: World) -> Outcome:
-    # Random employee keys against the public invite-link lookup (limited per IP and per key prefix).
-    codes = [w.client.post("/worker-keys/preview", json={"key": new_key()}).status_code for _ in range(30)]
+    # Random employee keys against the public pre-check (limited per IP and per key prefix).
+    def guess() -> httpx.Response:
+        return w.client.post("/worker-keys/check", json={"key": new_key(), "email": "x@example.com", "company_name": "x"})
+
+    codes = [guess().status_code for _ in range(30)]
     first = codes.index(429) if 429 in codes else -1
-    res = w.client.post("/worker-keys/preview", json={"key": new_key()})
+    res = guess()
     ok = first > 0 and res.status_code == 429 and "retry-after" in res.headers
     return Outcome(ok, "Postgres rate limiter (per IP)", f"first 429 at request {first + 1}; Retry-After={res.headers.get('retry-after')}")
 

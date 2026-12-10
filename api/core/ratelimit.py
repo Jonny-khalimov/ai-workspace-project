@@ -93,8 +93,6 @@ def configured_limits(s: Settings) -> dict[str, Limit]:
         "search_minute": Limit("search_minute", s.search_rate_limit_per_minute, minute),
         "worker_key_create_hour": Limit("worker_key_create_hour", s.worker_key_create_rate_limit_per_hour, hour),
         "worker_key_check_minute": Limit("worker_key_check_minute", s.worker_key_check_rate_limit_per_minute, minute),
-        "worker_key_lookup_minute": Limit(
-            "worker_key_lookup_minute", s.worker_key_lookup_rate_limit_per_minute, minute),
         "worker_key_prefix_hour": Limit("worker_key_prefix_hour", s.worker_key_prefix_rate_limit_per_hour, hour),
         "privacy_hour": Limit("privacy_hour", s.privacy_rate_limit_per_hour, hour),
     }

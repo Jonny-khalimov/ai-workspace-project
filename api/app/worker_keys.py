@@ -20,7 +20,11 @@ POST   /worker-keys                 create          (admin) -> the key, shown on
 POST   /worker-keys/{id}/reissue    new key, same person (admin)
 DELETE /worker-keys/{id}            revoke          (admin)
 POST   /worker-keys/check           pre-check       (public, rate-limited per IP and per key prefix)
-POST   /worker-keys/preview         invite link     (public, rate-limited per IP and per key prefix)
+
+The key is never part of a URL (not in the sign-up link, not in a query string): URLs end up in
+browser history, server and proxy logs and Referer headers. The admin shares a PLAIN link
+(/signup?type=employee) and gives the company name and the key separately; the worker types
+them in. The key only travels in a POST body.
 """
 
 import hashlib
@@ -147,7 +151,7 @@ class KeyOut(BaseModel):
 class KeyCreated(BaseModel):
     key: KeyOut
     secret: str  # the key itself; shown ONCE (we only keep the hash)
-    url: str  # invite link with the key in it (pre-fills the worker form)
+    url: str  # the plain sign-up link (/signup?type=employee): no key, no company name
 
 
 class CheckBody(BaseModel):
@@ -155,13 +159,6 @@ class CheckBody(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     company_name: str = Field(min_length=1, max_length=200)
 
-
-class PreviewBody(BaseModel):
-    key: str = Field(min_length=1, max_length=40)
-
-
-class Preview(BaseModel):
-    organization_name: str
 
 
 KEY_SELECT = """
@@ -190,6 +187,11 @@ async def list_keys(user: User, pool: Pool) -> list[KeyOut]:
         return [KeyOut(**r) for r in await cur.fetchall()]
 
 
+def signup_link(settings: Settings) -> str:
+    """The link an admin shares: the same for every worker, it carries no secret."""
+    return f"{settings.app_url.rstrip('/')}/signup?type=employee"
+
+
 async def _insert_key(conn: DbConnection, body: KeyCreate, settings: Settings) -> KeyCreated:
     """One new key for one person. Any older open key for the same email is revoked first, so
     each person has at most one key that works."""
@@ -214,7 +216,7 @@ async def _insert_key(conn: DbConnection, body: KeyCreate, settings: Settings) -
     cur = await conn.execute(KEY_SELECT + " where k.id = %s", (row["id"],))
     created = await cur.fetchone()
     assert created is not None
-    return KeyCreated(key=KeyOut(**created), secret=secret, url=f"{settings.app_url.rstrip('/')}/invite/{secret}")
+    return KeyCreated(key=KeyOut(**created), secret=secret, url=signup_link(settings))
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, dependencies=[Depends(limit("worker_key_create_hour"))])
@@ -301,18 +303,3 @@ async def check_key(
         )
         raise HTTPException(status.HTTP_400_BAD_REQUEST, INVALID)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@router.post("/preview", dependencies=[Depends(limit_by_ip("worker_key_lookup_minute"))])
-async def preview_key(
-    body: PreviewBody, request: Request, pool: Pool, limiter: Limiter, settings: AppSettings
-) -> Preview:
-    """/invite/<key> pre-fills the company name. Only for a key that still works; otherwise
-    the same generic error."""
-    await _limit_prefix(request, limiter, settings, body.key)
-    async with service_connection(pool) as conn:
-        cur = await conn.execute("select organization_name from public.worker_key_preview(%s)", (body.key,))
-        row = await cur.fetchone()
-    if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, INVALID)
-    return Preview(organization_name=row["organization_name"])
