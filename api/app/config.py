@@ -118,6 +118,17 @@ class Settings(BaseSettings):
     worker_key_check_rate_limit_per_minute: int = 10  # public pre-check, per client IP
     worker_key_prefix_rate_limit_per_hour: int = 20  # pre-checks per key prefix (all IPs together)
 
+    invite_lookup_rate_limit_per_minute: int = 20  # public: company name of an invite link, per client IP
+
+    # --- Activity notifications for admins ---
+    auth_report_rate_limit_per_minute: int = 10  # public: "login/sign-up failed" reports, per client IP
+    logout_report_rate_limit_per_minute: int = 10  # per user
+    # Failed sign-ups/logins stored per organization and hour: a stranger who knows a member's
+    # email or an invite link can't flood the admins' list.
+    activity_failures_per_org_per_hour: int = 60
+    failed_signup_emails_per_hour: int = 3  # optional admin email (off by default), per organization
+    activity_retention_days: int = 90
+
     # --- Agent (Step 10) ---
     agent_max_steps: int = 6  # model decisions per run (each may call tools); then a friendly stop
     agent_deadline_s: float = 120.0  # working time per run segment (waiting for approval does not count)
@@ -137,12 +148,15 @@ class Settings(BaseSettings):
     # --- Email (Step 10) ---
     # "mailpit": SMTP to the local Supabase Mailpit (nothing leaves the machine; UI on :54324).
     # "resend": the Resend HTTP API (needs RESEND_API_KEY and a verified EMAIL_FROM domain).
+    # "smtp": a real mail server over TLS with a login (production: Gmail + App Password).
     # "demo": nothing is sent; the approved email is only shown in the app (production default
     # of the Docker image, so a public demo can never mail real people by accident).
-    email_provider: Literal["mailpit", "resend", "demo"] = "mailpit"
+    email_provider: Literal["mailpit", "smtp", "resend", "demo"] = "mailpit"
     email_from: str = "AI Workspace <noreply@ai-workspace.local>"
     smtp_host: str = "127.0.0.1"
     smtp_port: int = 54325  # supabase/config.jsonc: local_smtp.smtp_port
+    smtp_username: str = ""  # EMAIL_PROVIDER=smtp only
+    smtp_password: SecretStr | None = None  # Gmail: an App Password, never the account password
     mailpit_url: str = "http://127.0.0.1:54324"
     resend_api_key: SecretStr | None = None
 
@@ -234,7 +248,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "gemini_api_key", "groq_api_key", "openrouter_api_key",
-        "langfuse_public_key", "langfuse_secret_key", "resend_api_key", "metrics_token",
+        "langfuse_public_key", "langfuse_secret_key", "resend_api_key", "smtp_password", "metrics_token",
         mode="before",
     )
     @classmethod
@@ -306,6 +320,11 @@ def production_problems(s: Settings) -> list[str]:
         problems.append("EMAIL_PROVIDER=mailpit is for local development only")
     if s.email_provider == "resend" and not s.resend_api_key:
         problems.append("RESEND_API_KEY is missing")
+    if s.email_provider == "smtp":
+        if not s.smtp_username or not s.smtp_password:
+            problems.append("EMAIL_PROVIDER=smtp needs SMTP_USERNAME and SMTP_PASSWORD")
+        if s.smtp_host in ("127.0.0.1", "localhost"):
+            problems.append("SMTP_HOST still points at the local machine")
     return problems
 
 

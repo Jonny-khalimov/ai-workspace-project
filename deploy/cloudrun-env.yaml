@@ -20,9 +20,14 @@ CHECKPOINT_POOL_MAX_SIZE: "2"
 PARSE_MAX_WORKERS: "1"
 PARSE_MEMORY_MB: "1024"
 KIWI_LOAD_MULTI_DICT: "false"
-# demo = approved emails are shown in the app, never sent. resend = real mail (+ RESEND_API_KEY secret).
+# demo = nothing is sent. smtp = real mail (+ the SMTP_PASSWORD secret). resend = real mail (+ RESEND_API_KEY).
+# Set smtp only together with an image that knows it: older images refuse to start with it.
 EMAIL_PROVIDER: demo
 EMAIL_FROM: AI Workspace <noreply@example.com>
+# For EMAIL_PROVIDER: smtp (EMAIL_FROM must be the same Gmail account):
+# SMTP_HOST: smtp.gmail.com
+# SMTP_PORT: "587"
+# SMTP_USERNAME: <you>@gmail.com
 GEMINI_MODEL: gemini-3.8-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite
 GROQ_MODEL: openai/gpt-oss-120b,qwen/qwen3.8-27b
 GEMINI_EMBEDDING_MODEL: gemini-embedding-001

@@ -126,4 +126,4 @@ cd api
 uv run python -m evals.run_agent_quick
 ```
 
-Agent emails go to the local Mailpit inbox (http://127.0.0.1:54324) while `EMAIL_PROVIDER=mailpit`.
+Agent emails and employee keys go to the local Mailpit inbox (http://127.0.0.1:54324) while `EMAIL_PROVIDER=mailpit`.

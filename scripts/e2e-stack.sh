@@ -30,7 +30,7 @@ pids=()
 cleanup() { kill "${pids[@]}" 2>/dev/null || true; }
 trap cleanup EXIT INT TERM
 
-(cd "$ROOT/api" && LLM_MODE=fake ENVIRONMENT=local exec uv run uvicorn app.main:app --host 127.0.0.1 --port 8000) &
+(cd "$ROOT/api" && LLM_MODE=fake ENVIRONMENT=local EMAIL_PROVIDER=mailpit SMTP_HOST=127.0.0.1 SMTP_PORT=54325 exec uv run uvicorn app.main:app --host 127.0.0.1 --port 8000) &
 pids+=($!)
 (cd "$ROOT/web" && exec npm run start) &
 pids+=($!)

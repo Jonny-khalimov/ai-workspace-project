@@ -4,6 +4,7 @@ DELETE /me                  delete my account and my personal data (confirm: "ì‚
 DELETE /organization        admin: delete the whole organization (confirm: the company name)
 POST   /admin/retention/run admin: delete conversations older than CONVERSATION_RETENTION_DAYS
                             and llm_calls rows older than LLM_CALLS_RETENTION_DAYS (default 90)
+                            and activity events older than ACTIVITY_RETENTION_DAYS (default 90)
 GET    /admin/security-events  admin: the organization's security events
 
 What "my data" is:
@@ -26,6 +27,7 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 
+from app.activity import record_activity
 from app.config import Settings, get_settings
 from app.db_errors import raise_db_error
 from core.auth import CurrentUser, get_current_user
@@ -58,6 +60,8 @@ class RetentionResult(BaseModel):
     days: int | None  # None = conversation retention is off
     deleted_llm_calls: int = 0
     llm_calls_days: int | None = None
+    deleted_activity: int = 0
+    activity_days: int | None = None
 
 
 class SecurityEventOut(BaseModel):
@@ -178,6 +182,8 @@ async def delete_me(body: DeleteMeRequest, user: User, pool: Pool, storage: Stor
         await conn.execute("delete from auth.users where id = %s", (user.user_id,))
     await record_security_event(pool, "account_deleted", org_id=me["org_id"], severity="info",
                                 details={"conversations": conversations})
+    # Only a masked address: the admins learn that someone left, the personal data is gone.
+    await record_activity(pool, "member_deleted_profile", me["org_id"], email=user.email)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -204,9 +210,10 @@ async def delete_organization(body: DeleteOrganizationRequest, user: User, pool:
 async def run_retention(user: User, pool: Pool, settings: Annotated[Settings, Depends(get_settings)]) -> RetentionResult:
     days = settings.conversation_retention_days
     usage_days = settings.llm_calls_retention_days
-    if not days and not usage_days:
+    activity_days = settings.activity_retention_days
+    if not days and not usage_days and not activity_days:
         raise _conflict("retention_off", "Retention is off (CONVERSATION_RETENTION_DAYS is not set).")
-    deleted = deleted_calls = 0
+    deleted = deleted_calls = deleted_activity = 0
     try:
         async with user_connection(pool, user.claims) as conn:
             if days:
@@ -217,6 +224,10 @@ async def run_retention(user: User, pool: Pool, settings: Annotated[Settings, De
                 cur = await conn.execute("select public.purge_old_llm_calls(%s) as n", (usage_days,))
                 row = await cur.fetchone()
                 deleted_calls = int(row["n"]) if row else 0
+            if activity_days:
+                cur = await conn.execute("select public.purge_old_activity(%s) as n", (activity_days,))
+                row = await cur.fetchone()
+                deleted_activity = int(row["n"]) if row else 0
     except psycopg.Error as exc:
         raise_db_error(exc)
     async with service_connection(pool) as conn:  # checkpoints of runs that no longer exist
@@ -227,9 +238,11 @@ async def run_retention(user: User, pool: Pool, settings: Annotated[Settings, De
             )
     await record_security_event(pool, "retention_purge", user_id=user.user_id, severity="info",
                                 details={"days": days, "deleted_conversations": deleted,
-                                         "llm_calls_days": usage_days, "deleted_llm_calls": deleted_calls})
+                                         "llm_calls_days": usage_days, "deleted_llm_calls": deleted_calls,
+                                         "activity_days": activity_days, "deleted_activity": deleted_activity})
     return RetentionResult(deleted_conversations=deleted, days=days or None,
-                           deleted_llm_calls=deleted_calls, llm_calls_days=usage_days or None)
+                           deleted_llm_calls=deleted_calls, llm_calls_days=usage_days or None,
+                           deleted_activity=deleted_activity, activity_days=activity_days or None)
 
 
 @router.get("/admin/security-events")

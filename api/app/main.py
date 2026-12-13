@@ -6,10 +6,12 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.activity import router as activity_router
 from app.admin_metrics.router import router as admin_metrics_router
 from app.config import get_settings
 from app.dev_llm import router as dev_llm_router
 from app.health import router as health_router
+from app.invites import router as invites_router
 from app.me import router as me_router
 from app.middleware import RequestContextMiddleware, TrustedHostExceptHealth
 from app.privacy import router as privacy_router
@@ -61,7 +63,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.storage = StorageClient(
         settings.supabase_url, settings.supabase_publishable_key, settings.documents_bucket
     )
-    # Step 10: LangGraph checkpoints (own pool + schema) and the email sender (Mailpit / Resend).
+    # Step 10: LangGraph checkpoints (own pool + schema) and the email sender (core/email.py).
     checkpointer, checkpoint_pool = await open_checkpointer(
         settings.database_url, max_size=settings.checkpoint_pool_max_size
     )
@@ -116,6 +118,8 @@ app.include_router(agent_router)
 app.include_router(translation_router)
 app.include_router(teams_router)
 app.include_router(worker_keys_router)
+app.include_router(invites_router)
+app.include_router(activity_router)
 app.include_router(admin_metrics_router)
 app.include_router(metrics_router)  # GET /metrics: local only, or with X-Metrics-Token
 if settings.environment == "local":

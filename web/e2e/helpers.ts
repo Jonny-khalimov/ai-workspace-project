@@ -31,43 +31,66 @@ export async function signUpNewOrg(page: Page, account: Account): Promise<void> 
 /** The five fields of the "직원 가입" form. */
 export const WORKER_FIELDS = ["full_name", "company_name", "email", "worker_key", "password"] as const;
 
-/** The plain sign-up link opens the employee tab with EVERY field empty (nothing comes from the URL). */
+/** Without an invite id the employee tab opens with EVERY field empty (nothing comes from the URL). */
 export async function expectEmptyWorkerForm(page: Page): Promise<void> {
   await expect(page.getByTestId("signup-type-worker")).toHaveAttribute("data-active", "true");
   for (const name of WORKER_FIELDS) await expect(page.locator(`input[name="${name}"]`)).toHaveValue("");
 }
 
-/**
- * Fill and submit the "직원 가입" form (already open on the employee tab). The worker always
- * types everything: the link the admin shares carries no key and no company name.
- */
+/** The invite link fills in the company name (read-only) and nothing else: no key, no email. */
+export async function expectInvitedForm(page: Page, company: string): Promise<void> {
+  await expect(page.getByTestId("signup-type-worker")).toHaveAttribute("data-active", "true");
+  const field = page.locator('input[name="company_name"]');
+  await expect(field).toHaveValue(company);
+  await expect(field).toHaveAttribute("readonly", "");
+  for (const name of ["full_name", "email", "worker_key", "password"]) {
+    await expect(page.locator(`input[name="${name}"]`)).toHaveValue("");
+  }
+}
+
+/** Fill and submit the "직원 가입" form. Leave `company` out when the invite link filled it in. */
 export async function submitWorkerSignup(
   page: Page,
   account: Pick<Account, "email" | "fullName">,
-  { company, key }: { company: string; key: string },
+  { company, key }: { company?: string; key: string },
 ): Promise<void> {
   await page.locator('input[name="full_name"]').fill(account.fullName);
-  await page.locator('input[name="company_name"]').fill(company);
+  if (company !== undefined) await page.locator('input[name="company_name"]').fill(company);
   await page.locator('input[name="email"]').fill(account.email);
   await page.locator('input[name="worker_key"]').fill(key);
   await page.locator('input[name="password"]').fill(PASSWORD);
   await page.locator('button[type="submit"]').click();
 }
 
-/** Admin, on /workspace/teams: create an employee key. Returns the key (shown once) and the plain sign-up link. */
+/** The local fake mailbox (part of `supabase start`): nothing is ever really sent. */
+const MAILPIT = "http://127.0.0.1:54324/api/v1";
+
+/** The newest mail to this address, as plain text. */
+async function readMail(page: Page, to: string): Promise<string> {
+  let text = "";
+  await expect(async () => {
+    const found = await page.request.get(`${MAILPIT}/search`, { params: { query: `to:"${to}"`, limit: 1 } });
+    const { messages } = (await found.json()) as { messages: { ID: string }[] };
+    expect(messages.length).toBeGreaterThan(0);
+    const message = await page.request.get(`${MAILPIT}/message/${messages[0].ID}`);
+    text = ((await message.json()) as { Text: string }).Text;
+  }).toPass({ timeout: 10_000 });
+  return text;
+}
+
+/** Admin, on /workspace/teams: add a member. Returns the key and the invite link from the WORKER's email. */
 export async function createWorkerKey(page: Page, fullName: string, email: string): Promise<{ key: string; link: string }> {
   await page.locator("#key_full_name").fill(fullName);
   await page.locator("#key_email").fill(email);
   await page.getByTestId("create-key").click();
-  const fresh = page.getByTestId("fresh-key");
-  await expect(fresh).toContainText(fullName);
-  const key = (await page.getByTestId("worker-key-secret").textContent()) ?? "";
-  expect(key).toMatch(/^[A-HJKMNP-Z2-9]{3}-[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/);
-  await expect(page.getByTestId("copy-key")).toBeVisible();
-  const link = (await page.getByTestId("copy-signup-link").getAttribute("data-link")) ?? "";
-  // A plain link: the same for every worker, with no key and no company name in it.
-  expect(link).toMatch(/\/signup\?type=employee$/);
-  expect(link).not.toContain(key);
+  const row = page.locator(`[data-testid="worker-key-row"][data-email="${email}"][data-status="unused"]`);
+  await expect(row.getByTestId("key-email-status")).toHaveText("메일 보냄");
+
+  const mail = await readMail(page, email);
+  const key = /직원 가입 키: ([A-HJKMNP-Z2-9]{3}-[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4})/.exec(mail)?.[1] ?? "";
+  const link = /https?:\/\/\S+\/signup\S+/.exec(mail)?.[0] ?? "";
+  expect(key).not.toBe("");
+  expect(link).toMatch(/\/signup\?type=employee&org=[0-9a-f]{20}$/); // a public id, never the key
   return { key, link };
 }
 

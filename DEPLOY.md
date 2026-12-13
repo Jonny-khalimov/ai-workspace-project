@@ -171,6 +171,7 @@ That keeps us at ≤ 6 active secret versions (free tier: 6 versions + 10,000 ac
 | `GROQ_API_KEY` | recommended (fallback + Prompt Guard) |
 | `METRICS_TOKEN` | yes (a long random string, protects `GET /metrics`) |
 | `LANGFUSE_SECRET_KEY` | optional (also set `LANGFUSE_PUBLIC_KEY` as an env var) |
+| `SMTP_PASSWORD` | optional (only with `EMAIL_PROVIDER=smtp`; a Gmail App Password) |
 | `RESEND_API_KEY` | optional (only with `EMAIL_PROVIDER=resend`) |
 
 Create the (empty) secrets, stored only in Seoul. Then paste each value into a hidden prompt, so it
@@ -283,6 +284,35 @@ Live URLs: `https://ai-workspace-api-513052725021.asia-northeast3.run.app` and
 After the first deploy, put **both** URL forms into `ALLOWED_HOSTS`
 (`gcloud run services describe ai-workspace-api --region=$REGION --format='value(status.urls)'`).
 
+### 2.6 Email (Gmail SMTP)
+
+Two systems send mail, each with its own settings but the same Gmail account and App Password:
+
+| Who | What | Where it is configured |
+|---|---|---|
+| Supabase Auth | "confirm your email" | Dashboard → Authentication → Emails → SMTP Settings |
+| Our API | employee keys, approved agent emails, optional failure alerts | Cloud Run env + Secret Manager |
+
+```bash
+gcloud secrets create SMTP_PASSWORD --replication-policy=user-managed --locations=$REGION
+# paste the 16-letter App Password (hidden); the spaces Google shows are removed
+read -rs V && printf '%s' "$V" | tr -d '[:space:]' | gcloud secrets versions add SMTP_PASSWORD --data-file=- ; unset V
+gcloud secrets add-iam-policy-binding SMTP_PASSWORD \
+  --member=serviceAccount:ai-workspace-api@$PROJECT.iam.gserviceaccount.com \
+  --role=roles/secretmanager.secretAccessor
+```
+
+Then, **together with an image that knows `smtp`** (an older one refuses to start):
+
+```bash
+gcloud run services update ai-workspace-api --region=$REGION --image=<new image> \
+  --update-env-vars="^|^EMAIL_PROVIDER=smtp|SMTP_HOST=smtp.gmail.com|SMTP_PORT=587|SMTP_USERNAME=<you>@gmail.com|EMAIL_FROM=AI Workspace <<you>@gmail.com>" \
+  --update-secrets=SMTP_PASSWORD=SMTP_PASSWORD:latest
+```
+
+Gmail allows about 500 recipients a day, and the sender is always your Gmail address. The password
+is only sent after TLS is up with a checked certificate; it is never logged, nor are mail bodies.
+
 ### Production settings (what the API checks at startup)
 
 The API **refuses to start** with an unsafe production config: http URLs, a local database,
@@ -296,7 +326,7 @@ mode, a missing Gemini key, `resend` without a key. Read the Cloud Run log if a 
 | CORS | exactly the Vercel origin(s) |
 | Host check | only the Cloud Run host names; `GET /health` is exempt so the platform's probe works with any Host header (it returns only "ok") |
 | Client IP (per-IP rate limits) | `FORWARDED_IP_HOPS=1`: the LAST `X-Forwarded-For` entry, which Cloud Run's front end appends. The first entry is written by the client and could be faked |
-| Email | `demo` (approved emails are shown in the app with a "not sent" note). `resend` once `RESEND_API_KEY` and a verified sender domain exist |
+| Email | `demo` sends nothing (approved emails are shown in the app; employee keys are shown to the admin instead of emailed). `smtp` = real mail through Gmail, see 2.6. `resend` once `RESEND_API_KEY` and a verified sender domain exist |
 | Langfuse | optional; no keys = tracing off |
 
 ---
@@ -366,7 +396,7 @@ select relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
 select id, public from storage.buckets;                                       -- documents | false
 ```
 
-Smoke test by hand: register a test company → employee key → sign up as the employee in a private
+Smoke test by hand: register a test company → add a member (the key arrives by email) → sign up as the employee through the invite link in a private
 window (confirm the mail) → upload the 취업규칙 fixture → Ready → ask in Korean and in English →
 citation opens the document → translate the document → admin dashboard shows the calls → delete
 the test company (Teams → Danger zone) so production starts clean.
@@ -387,6 +417,6 @@ the test company (Teams → Danger zone) so production starts clean.
   - Vercel Hobby and Supabase Free: $0.
   - Guards: `--max-instances=1` and the budget alert in Billing.
 - **Known limits**: cold start after idle (see the measured time in the deploy report); 2 auth
-  emails/hour with the built-in Supabase mailer; Gemini/Groq free-tier daily quotas (the admin
+  emails/hour with the built-in Supabase mailer, and only to team members (custom SMTP: see 2.6); Gemini/Groq free-tier daily quotas (the admin
   dashboard warns at 90 %); one instance = one parser at a time; Supabase Free: 500 MB database,
   1 GB storage.

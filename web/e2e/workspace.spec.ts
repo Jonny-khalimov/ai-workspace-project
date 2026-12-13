@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { RULES_DOCX, createWorkerKey, expectEmptyWorkerForm, newAccount, signUpNewOrg, submitWorkerSignup } from "./helpers";
+import { RULES_DOCX, createWorkerKey, expectEmptyWorkerForm, expectInvitedForm, newAccount, signUpNewOrg, submitWorkerSignup } from "./helpers";
 
 /**
  * One admin's journey through the workspace, in order (later steps need the uploaded document).
@@ -83,7 +83,7 @@ test("5. the admin dashboard loads with its KPI cards", async () => {
 
 const GENERIC_ERROR = "키, 이메일 또는 회사명이 올바르지 않습니다";
 
-test("6. the plain sign-up link opens an EMPTY employee form; the worker types company + key and joins the SAME organization", async ({ browser }) => {
+test("6. the invite link fills in the company; the worker types the emailed key and joins the SAME organization", async ({ browser }) => {
   await page.goto("/workspace/teams");
   const { key, link } = await createWorkerKey(page, member.fullName, member.email);
 
@@ -92,8 +92,8 @@ test("6. the plain sign-up link opens an EMPTY employee form; the worker types c
   const guest = await context.newPage();
   try {
     await guest.goto(link);
-    await expectEmptyWorkerForm(guest);
-    await submitWorkerSignup(guest, member, { company: admin.company, key });
+    await expectInvitedForm(guest, admin.company);
+    await submitWorkerSignup(guest, member, { key });
     await guest.waitForURL(/\/workspace\/chat/);
 
     await guest.getByTestId("user-menu").click();
@@ -150,8 +150,8 @@ test("8. a revoked key gets the same generic error", async ({ browser }) => {
   const guest = await context.newPage();
   try {
     await guest.goto(link);
-    await expectEmptyWorkerForm(guest);
-    await submitWorkerSignup(guest, late, { company: admin.company, key });
+    await expectInvitedForm(guest, admin.company);
+    await submitWorkerSignup(guest, late, { key });
     await expect(guest.getByTestId("signup-error")).toHaveText(GENERIC_ERROR);
     await expect(guest).toHaveURL(/\/signup/);
   } finally {
