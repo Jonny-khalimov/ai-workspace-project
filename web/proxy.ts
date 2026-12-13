@@ -4,10 +4,21 @@ import { NextResponse, type NextRequest } from "next/server";
 /**
  * Runs before every matched request:
  *  1. refreshes the Supabase session cookies when the access token expires, and
- *  2. sends logged-out visitors from /workspace/* to /login.
+ *  2. sends logged-out visitors from /workspace/* to /login,
+ *  3. sends old invite links (/invite/...) to /signup?type=employee without their token.
  * Everything else (landing page, /login, /signup, /lease) stays public.
  */
 export async function proxy(request: NextRequest) {
+  // The old invite links (/invite/<employee key>) put the key in the URL. They now go to the plain
+  // employee sign-up form. A NEW URL is built so nothing from the old one (the key) is carried
+  // over, and this runs before anything else, so the key is never sent anywhere or logged by us.
+  const { pathname } = request.nextUrl;
+  if (pathname === "/invite" || pathname.startsWith("/invite/")) {
+    const redirect = NextResponse.redirect(new URL("/signup?type=employee", request.url));
+    redirect.headers.set("Referrer-Policy", "no-referrer");
+    return redirect;
+  }
+
   let response = NextResponse.next({ request });
 
   const supabase = createServerClient(

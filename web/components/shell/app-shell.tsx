@@ -318,7 +318,13 @@ function UserMenu() {
                 <Mail className="size-3.5" />
                 {t("agent.emailMode")}:{" "}
                 <span className="text-foreground">
-                  {emailMode.email_provider === "mailpit" ? t("agent.emailMailpit") : t("agent.emailResend")}
+                  {t(
+                    emailMode.email_provider === "mailpit"
+                      ? "agent.emailMailpit"
+                      : emailMode.email_provider === "demo"
+                        ? "agent.emailDemo"
+                        : "agent.emailResend",
+                  )}
                 </span>
               </DropdownMenuLabel>
               {emailMode.mailpit_url && (

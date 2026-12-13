@@ -7,7 +7,11 @@
 # "runtime" copies only that venv + our code into a clean slim image (no uv, no build caches,
 # no tests, no .env). It runs as a non-root user with production-safe defaults:
 # ENVIRONMENT=production makes the API refuse to start with unsafe settings (app/config.py),
-# and LLM_MODE=fake is refused there too.
+# and LLM_MODE=fake is refused there too. EMAIL_PROVIDER=demo: approved emails are shown in the
+# app, never sent, until the deploy sets EMAIL_PROVIDER=resend with a key.
+#
+# Cloud Run needs linux/amd64. On an Apple Silicon Mac do NOT build here: Cloud Build or GitHub
+# Actions build it on amd64 machines (see api/cloudbuild.yaml and DEPLOY.md).
 
 ARG PYTHON_VERSION=3.12
 
@@ -47,6 +51,7 @@ ENV PATH="/app/.venv/bin:${PATH}" \
     PYTHONDONTWRITEBYTECODE=1 \
     ENVIRONMENT=production \
     LLM_MODE=real \
+    EMAIL_PROVIDER=demo \
     PORT=8000
 
 # The Kiwi model (kiwipiepy_model, ~100 MB) is a Python package in the venv: check at build
@@ -57,10 +62,12 @@ USER app
 EXPOSE 8000
 
 # Liveness only (/health never touches the database). Platforms with their own health checks
-# (Render, Koyeb, Fly) use those; this one is for `docker run` / docker compose.
+# (Cloud Run's startup probe) use those; this one is for `docker run` / docker compose.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ.get('PORT', '8000'), timeout=4)"]
 
-# One worker: the free hosts have ~0.1-1 vCPU and 512 MB, and every worker loads its own Kiwi.
-# --proxy-headers: the platform's load balancer terminates HTTPS in front of us.
+# One worker: every worker loads its own Kiwi (~0.4 GB); Cloud Run scales with instances instead.
+# --proxy-headers: the platform's load balancer terminates HTTPS in front of us (https scheme).
+# Per-IP rate limits do NOT trust uvicorn's client address (it takes the leftmost, client-written
+# X-Forwarded-For entry); they use FORWARDED_IP_HOPS instead (core/ratelimit.py).
 CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port \"$PORT\" --proxy-headers --forwarded-allow-ips='*' --no-server-header"]

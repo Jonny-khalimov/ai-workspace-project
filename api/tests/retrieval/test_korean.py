@@ -82,9 +82,9 @@ def test_kiwi_loads_once(monkeypatch: pytest.MonkeyPatch) -> None:
     loads: list[int] = []
     real_load = korean.load_analyzer
 
-    def counting_load(*args: object) -> korean.KoreanAnalyzer:
+    def counting_load(*args: object, **kwargs: bool) -> korean.KoreanAnalyzer:
         loads.append(1)
-        return real_load()
+        return real_load(**kwargs)
 
     monkeypatch.setattr(korean, "_analyzer", None)
     monkeypatch.setattr(korean, "load_analyzer", counting_load)
@@ -100,3 +100,52 @@ def test_kiwi_loads_once(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_tsquery_text_is_quoted_or_query() -> None:
     assert to_tsquery_text(["연차", "휴가", "연차"]) == "'연차' | '휴가'"
     assert unique_terms(["a", "b", "a"]) == ["a", "b"]
+
+
+# ---- Kiwi without the multi-word dictionary (KIWI_LOAD_MULTI_DICT=false, the default) ------
+
+
+def _fixture_texts() -> list[str]:
+    """Every chunk of every test fixture and eval-corpus document, as stored in content_morphs."""
+    from typing import cast
+
+    from core.ingestion.chunking.chunker import chunk_document
+    from core.ingestion.models import FileType
+    from core.ingestion.registry import parse_document
+    from tests.fixtures import make_fixtures as mf
+
+    files: list[tuple[str, bytes]] = [
+        ("pdf", mf.make_pdf()), ("docx", mf.make_docx()), ("xlsx", mf.make_xlsx()), ("hwpx", mf.make_hwpx()),
+        ("docx", mf.make_rules_docx()), ("docx", mf.make_rules_v2_docx()), ("pdf", mf.make_rules_pdf()),
+    ]
+    fixtures = Path(__file__).resolve().parent.parent / "fixtures"
+    corpus = Path(__file__).resolve().parents[2] / "evals" / "corpus" / "files"
+    files += [(p.suffix[1:], p.read_bytes()) for p in sorted([*fixtures.glob("sample*.hwp"), *corpus.iterdir()])]
+    texts: list[str] = []
+    for file_type, data in files:
+        document = parse_document(data, cast(FileType, file_type), "fixture")
+        texts += [c.content for c in chunk_document(document)]
+    return texts
+
+
+@pytest.mark.slow  # loads two Kiwi models and parses ~15 documents
+def test_without_multi_dict_the_search_terms_are_identical() -> None:
+    """Pins the memory saving: Kiwi without its multi-word dictionary uses ~150 MB less and must
+    give EXACTLY the same terms on our documents. If a kiwipiepy upgrade changes that, this fails
+    and we decide again (stored content_morphs and queries must keep using the same terms)."""
+    texts = _fixture_texts()
+    assert len(texts) > 100  # the real corpus, not a few sentences
+    with_multi = load_analyzer(load_multi_dict=True)
+    without = load_analyzer(load_multi_dict=False)
+    for text in texts:
+        expected = list(korean._terms(with_multi.kiwi.tokenize(text), with_multi.compound_parts))
+        actual = list(korean._terms(without.kiwi.tokenize(text), without.compound_parts))
+        assert actual == expected, text[:80]
+
+
+def test_the_shared_analyzer_follows_the_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[bool] = []
+    monkeypatch.setattr(korean, "_analyzer", None)
+    monkeypatch.setattr(korean, "load_analyzer", lambda **kw: calls.append(kw["load_multi_dict"]) or "analyzer")
+    korean.get_analyzer()
+    assert calls == [False]  # the default: KIWI_LOAD_MULTI_DICT=false

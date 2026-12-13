@@ -149,6 +149,7 @@ export const en: Dict = {
     riskAcknowledge: "I saw the warning and reviewed the content myself",
     sending: "Working…",
     sent: "✓ Sent · {time}",
+    demoNotSent: "Demo mode: nothing was emailed. The content above is what would have been sent.",
     created: "✓ Event created · {time}",
     failed: "Could not execute: {error}",
     rejected: "Cancelled. Nothing was sent.",
@@ -167,6 +168,7 @@ export const en: Dict = {
     emailMode: "Email mode",
     emailMailpit: "Mailpit (local testing)",
     emailResend: "Resend (real delivery)",
+    emailDemo: "Demo (shown here, not sent)",
     openMailpit: "Open Mailpit",
   },
   search: {
@@ -366,7 +368,7 @@ export const en: Dict = {
     keyFor: "Employee key for {name}",
     keyOnce: "This key is shown only once. Only its hash is stored, so it can't be shown again.",
     keyHowTo:
-      "Give the employee the company name and this key (chat or in person) and ask them to sign up with {email} under Sign up → “Join as an employee”. The sign-up link pre-fills the key and company name.",
+      "Give the worker the sign-up link, the company name and the key. The link has no key in it: tell them the company name and the key separately, and they type them in to sign up with {email}.",
     copyKey: "Copy key",
     copyLink: "Copy sign-up link",
     copied: "Copied",
@@ -403,10 +405,6 @@ export const en: Dict = {
     emailHint: "Must be the email your admin entered for this key.",
     invalid: "The key, email or company name is incorrect",
     alreadyRegistered: "This email is already registered. Please log in.",
-    inviteTitle: "Join {org} as an employee",
-    inviteLoading: "Checking the sign-up link…",
-    inviteInvalid: "This sign-up link can't be used (invalid, or the key expired, was revoked or was used). Ask your admin for a new key.",
-    enterManually: "Sign up by entering a key",
   },
   admin: {
     title: "Dashboard",

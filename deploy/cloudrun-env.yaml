@@ -1,0 +1,31 @@
+# Non-secret environment of the Cloud Run service `ai-workspace-api` (gcloud --env-vars-file).
+# SECRETS ARE NOT HERE: they come from Secret Manager (--set-secrets, see DEPLOY.md).
+# Replace every <...> before deploying. The API refuses to start if a production value is unsafe.
+ENVIRONMENT: production
+LLM_MODE: real
+# The Vercel URL: CORS origin + the employee sign-up link.
+APP_URL: https://<vercel-domain>
+CORS_ORIGINS: '["https://<vercel-domain>"]'
+# Both Cloud Run URL forms (gcloud run services describe ai-workspace-api --format='value(status.urls)').
+ALLOWED_HOSTS: '["ai-workspace-api-513052725021.asia-northeast3.run.app","ai-workspace-api-<hash>.a.run.app"]'
+# Cloud Run's front end APPENDS the real client IP to X-Forwarded-For: use the last entry.
+FORWARDED_IP_HOPS: "1"
+SUPABASE_URL: https://<project-ref>.supabase.co
+SUPABASE_PUBLISHABLE_KEY: sb_publishable_<...> # public by design (RLS protects the data)
+# Session pooler: 15 server connections per user on the free plan. 5 + 2 leaves room for
+# `supabase db push`, the dashboard and a second instance during a rollout.
+DB_POOL_MAX_SIZE: "5"
+CHECKPOINT_POOL_MAX_SIZE: "2"
+# 2 GiB instance: ~0.55 GB at startup, one parser child of up to 1 GB at a time.
+PARSE_MAX_WORKERS: "1"
+PARSE_MEMORY_MB: "1024"
+KIWI_LOAD_MULTI_DICT: "false"
+# demo = approved emails are shown in the app, never sent. resend = real mail (+ RESEND_API_KEY secret).
+EMAIL_PROVIDER: demo
+EMAIL_FROM: AI Workspace <noreply@example.com>
+GEMINI_MODEL: gemini-3.8-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite
+GROQ_MODEL: openai/gpt-oss-120b,qwen/qwen3.8-27b
+GEMINI_EMBEDDING_MODEL: gemini-embedding-001
+EMBEDDING_DIM: "768"
+# Langfuse is optional: without LANGFUSE_PUBLIC_KEY + the LANGFUSE_SECRET_KEY secret, tracing is off.
+LANGFUSE_BASE_URL: https://cloud.langfuse.com

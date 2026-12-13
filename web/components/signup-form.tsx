@@ -15,12 +15,6 @@ import { canonicalKey, checkWorkerKey } from "@/lib/teams";
 
 export type SignupType = "company" | "worker";
 
-type Props = {
-  /** From an invite link: the worker form with the key and company name already filled in. */
-  preset?: { key: string; company: string };
-  title?: string;
-};
-
 /**
  * Two ways to sign up:
  * - company: creates the organization; the user is its admin (signup_type "company").
@@ -30,12 +24,16 @@ type Props = {
  * then signs up with Supabase Auth. The database trigger checks everything AGAIN and refuses the
  * account if anything is wrong, so skipping this form and calling Auth directly does not help.
  * Every mismatch shows the same message, so the form never reveals which part was wrong.
+ *
+ * The admin's sign-up link is plain (/signup?type=employee): it only opens the employee tab.
+ * Nothing is pre-filled from the URL; the worker types the company name and the key, so the key
+ * never sits in a URL (browser history, logs, Referer headers).
  */
-export function SignupForm({ preset, title }: Props) {
+export function SignupForm() {
   const { t } = useI18n();
   const router = useRouter();
   const params = useSearchParams();
-  const [type, setType] = useState<SignupType>(preset || params.get("type") === "worker" ? "worker" : "company");
+  const [type, setType] = useState<SignupType>(params.get("type") === "employee" ? "worker" : "company");
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -98,37 +96,34 @@ export function SignupForm({ preset, title }: Props) {
   return (
     <Card className="w-full max-w-md">
       <CardHeader>
-        <CardTitle>{title ?? t("signup.title")}</CardTitle>
+        <CardTitle>{t("signup.title")}</CardTitle>
         <CardDescription>{worker ? t("signup.workerHint") : t("signup.companyHint")}</CardDescription>
       </CardHeader>
       <form onSubmit={handleSubmit}>
         <CardContent className="flex flex-col gap-4">
-          {!preset && (
-            <fieldset className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <legend className="mb-2 text-sm font-medium">{t("signup.chooseType")}</legend>
-              <TypeCard
-                value="company"
-                current={type}
-                onSelect={setType}
-                icon={<Building2 className="size-4" />}
-                label={t("signup.company")}
-              />
-              <TypeCard
-                value="worker"
-                current={type}
-                onSelect={setType}
-                icon={<KeyRound className="size-4" />}
-                label={t("signup.worker")}
-              />
-            </fieldset>
-          )}
+          <fieldset className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <legend className="mb-2 text-sm font-medium">{t("signup.chooseType")}</legend>
+            <TypeCard
+              value="company"
+              current={type}
+              onSelect={setType}
+              icon={<Building2 className="size-4" />}
+              label={t("signup.company")}
+            />
+            <TypeCard
+              value="worker"
+              current={type}
+              onSelect={setType}
+              icon={<KeyRound className="size-4" />}
+              label={t("signup.worker")}
+            />
+          </fieldset>
           <Field id="full_name" label={t("auth.fullName")} autoComplete="name" maxLength={100} />
           <Field
             id="company_name"
             label={t("auth.company")}
             autoComplete="organization"
             maxLength={200}
-            defaultValue={preset?.company}
           />
           <Field
             id="email"
@@ -142,7 +137,6 @@ export function SignupForm({ preset, title }: Props) {
               id="worker_key"
               label={t("signup.key")}
               hint={t("signup.keyHint")}
-              defaultValue={preset?.key ?? params.get("key") ?? undefined}
               autoComplete="off"
               autoCapitalize="characters"
               spellCheck={false}

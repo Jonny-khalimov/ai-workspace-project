@@ -297,7 +297,12 @@ function MembersCard({ members, teams, myId, act }: { members: Member[]; teams: 
             const missing = teams.filter((team) => !m.team_ids.includes(team.id));
             const label = m.full_name || m.email || m.user_id;
             return (
-              <li key={m.user_id} className="flex flex-col gap-2 px-3 py-3 text-sm sm:flex-row sm:items-center">
+              <li
+                key={m.user_id}
+                className="flex flex-col gap-2 px-3 py-3 text-sm sm:flex-row sm:items-center"
+                data-testid="member-row"
+                data-email={m.email ?? ""}
+              >
                 <div className="min-w-0 sm:w-56">
                   <p className="truncate font-medium">
                     {label}
@@ -499,27 +504,22 @@ function EmployeeKeysCard({
         {shown && (
           <div className="flex flex-col gap-2 rounded-lg border border-primary/40 bg-primary/5 p-3" data-testid="fresh-key">
             <p className="text-sm font-medium">{t("teams.keyFor", { name: shown.key.full_name })}</p>
-            <div className="flex flex-wrap items-center gap-2">
-              <code className="rounded-md bg-background px-3 py-2 font-mono text-lg tracking-widest" data-testid="worker-key-secret">
-                {shown.secret}
-              </code>
-              <Button variant="outline" onClick={() => void copy(shown.secret)}>
-                <Copy />
-                {t("teams.copyKey")}
-              </Button>
-            </div>
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <Input
-                readOnly
-                value={shown.url}
-                onFocus={(e) => e.target.select()}
-                className="font-mono text-xs"
-                aria-label={t("teams.copyLink")}
-                data-testid="worker-key-link"
-              />
-              <Button variant="outline" onClick={() => void copy(shown.url)}>
+            <code
+              className="w-fit rounded-md bg-background px-3 py-2 font-mono text-lg tracking-widest"
+              data-testid="worker-key-secret"
+            >
+              {shown.secret}
+            </code>
+            {/* Two separate things: the link is plain (the same for everyone, no key in it); the key
+                is typed in by the worker. Never one URL with the key inside. */}
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Button variant="outline" onClick={() => void copy(shown.url)} data-testid="copy-signup-link" data-link={shown.url}>
                 <Link2 />
                 {t("teams.copyLink")}
+              </Button>
+              <Button variant="outline" onClick={() => void copy(shown.secret)} data-testid="copy-key">
+                <Copy />
+                {t("teams.copyKey")}
               </Button>
             </div>
             <p className="text-xs font-medium">{t("teams.keyOnce")}</p>

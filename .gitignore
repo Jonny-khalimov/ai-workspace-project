@@ -41,3 +41,6 @@ web/test-results/
 web/playwright-report/
 web/blob-report/
 web/playwright/.cache/
+
+# Deploy: the filled-in Cloud Run env file (real URLs/keys of the live project; no secrets, but not for git)
+deploy/*.local.yaml

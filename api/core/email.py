@@ -4,6 +4,9 @@
   mails are visible at http://127.0.0.1:54324. The default for local development.
 - ResendSender: the Resend HTTP API, for real delivery (needs an API key and a verified
   sender domain).
+- DemoSender: sends nothing. The approved email stays visible in the app (the approval card),
+  marked "demo". The production default until a Resend key and domain are set up, so the
+  public demo can never mail real people.
 
 Privacy: we never log the body (or attachments), only the recipient count and sizes.
 """
@@ -16,6 +19,7 @@ from dataclasses import dataclass, field
 from email.message import EmailMessage
 from email.utils import make_msgid
 from typing import Protocol
+from uuid import uuid4
 
 import httpx
 
@@ -132,7 +136,18 @@ class ResendSender:
         return message_id
 
 
+class DemoSender:
+    provider = "demo"
+
+    async def send(self, email: OutgoingEmail) -> str:
+        message_id = f"demo-{uuid4()}"
+        _log_sent(self.provider, email, message_id)  # counts and sizes only, never the content
+        return message_id
+
+
 def create_email_sender(settings: Settings) -> EmailSender:
+    if settings.email_provider == "demo":
+        return DemoSender()
     if settings.email_provider == "resend":
         if not settings.resend_api_key:
             raise ValueError("EMAIL_PROVIDER=resend needs RESEND_API_KEY in api/.env")

@@ -43,10 +43,11 @@ const POLICY: Record<Locale, Policy> = {
       {
         title: "3. AI 서비스 제공자 (국외 처리)",
         items: [
+          "호스팅: 데이터베이스·로그인·업로드 파일은 Supabase(서울 리전), API 서버는 Google Cloud Run(서울 리전), 웹 화면은 Vercel에서 제공합니다.",
           "Google Gemini(미국): 답변 생성, 검색어 재작성, 검색 결과 순위, 문서 벡터(임베딩), 스캔 PDF 인식.",
           "Groq(미국): Gemini를 쓸 수 없을 때의 예비 답변 모델, 그리고 문서의 프롬프트 인젝션 검사(Llama Prompt Guard).",
           "질문과 관련된 문서 조각이 답변 생성을 위해 이 서비스들로 전송됩니다. 문서 전체가 한 번에 전송되지는 않습니다.",
-          "중요: 이 데모는 각 서비스의 무료 요금제를 사용합니다. 무료 요금제에서는 제공자가 입력 내용을 서비스 개선에 사용하거나 사람이 검토할 수 있으므로, 주민등록번호·건강 정보 등 민감한 개인정보가 담긴 문서는 올리지 마세요.",
+          "중요: 이 데모는 각 서비스의 무료 요금제를 사용합니다. 무료 요금제에서는 제공자가 입력 내용을 서비스 개선에 사용하거나 사람이 검토할 수 있습니다. 샘플·데모 문서만 올리고, 실제 회사 문서나 주민등록번호·건강 정보 등 개인정보가 담긴 문서는 올리지 마세요.",
           "모니터링(Langfuse)에는 모델 이름, 토큰 수, 지연 시간 등 메타데이터만 보내며 질문이나 문서 내용은 보내지 않습니다.",
         ],
       },
@@ -100,10 +101,11 @@ const POLICY: Record<Locale, Policy> = {
       {
         title: "3. AI providers (processing outside Korea)",
         items: [
+          "Hosting: the database, login and uploaded files are on Supabase (Seoul region), the API server on Google Cloud Run (Seoul region), and the web pages on Vercel.",
           "Google Gemini (USA): answers, query rewriting, ranking search results, document vectors (embeddings), reading scanned PDFs.",
           "Groq (USA): the backup answer model when Gemini is unavailable, and the prompt-injection check of documents (Llama Prompt Guard).",
           "The document pieces relevant to a question are sent to these services to write the answer; whole documents are not sent at once.",
-          "Important: this demo uses the providers' FREE tiers. On free tiers a provider may use what you send to improve its services, and people may review it. Do not upload documents with sensitive personal data (resident registration numbers, health data, etc.).",
+          "Important: this demo uses the providers' FREE tiers. On free tiers a provider may use what you send to improve its services, and people may review it. Upload sample or demo documents only: no real company documents and nothing with personal data (resident registration numbers, health data, etc.).",
           "Monitoring (Langfuse) receives only metadata such as model names, token counts and latency, never questions or document text.",
         ],
       },

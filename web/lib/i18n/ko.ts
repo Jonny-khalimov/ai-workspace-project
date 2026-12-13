@@ -151,6 +151,7 @@ export const ko = {
     riskAcknowledge: "경고를 확인했고, 내용을 직접 검토했습니다",
     sending: "처리 중…",
     sent: "✓ 전송됨 · {time}",
+    demoNotSent: "데모 모드: 실제로 메일을 보내지 않았습니다. 위 내용이 발송될 메일입니다.",
     created: "✓ 일정 생성됨 · {time}",
     failed: "실행하지 못했습니다: {error}",
     rejected: "취소했습니다. 아무것도 보내지 않았습니다.",
@@ -169,6 +170,7 @@ export const ko = {
     emailMode: "메일 모드",
     emailMailpit: "Mailpit (로컬 테스트)",
     emailResend: "Resend (실제 발송)",
+    emailDemo: "데모 (앱에만 표시, 발송 안 함)",
     openMailpit: "Mailpit 열기",
   },
   search: {
@@ -368,7 +370,7 @@ export const ko = {
     keyFor: "{name} 님의 직원 가입 키",
     keyOnce: "이 키는 지금 한 번만 보여 드립니다. 저장되는 것은 해시뿐이라 나중에 다시 볼 수 없습니다.",
     keyHowTo:
-      "직원에게 회사명과 키를 메신저나 구두로 전달하고, 회원가입 → '직원 가입'에서 {email} 로 가입하라고 안내하세요. 가입 링크를 보내면 키와 회사명이 미리 입력됩니다.",
+      "직원에게 가입 링크, 회사명, 키를 전달하세요. 링크에는 키가 들어 있지 않으니 회사명과 키는 따로 알려 주고, 직원이 직접 입력해 {email} 로 가입하게 하세요.",
     copyKey: "키 복사",
     copyLink: "가입 링크 복사",
     copied: "복사했습니다",
@@ -405,10 +407,6 @@ export const ko = {
     emailHint: "관리자가 키를 만들 때 입력한 이메일과 같아야 합니다.",
     invalid: "키, 이메일 또는 회사명이 올바르지 않습니다",
     alreadyRegistered: "이미 가입된 이메일입니다. 로그인하세요.",
-    inviteTitle: "{org}에 직원으로 가입",
-    inviteLoading: "가입 링크를 확인하는 중…",
-    inviteInvalid: "이 가입 링크는 쓸 수 없습니다 (잘못된 링크이거나 만료·취소·사용된 키). 관리자에게 새 키를 요청하세요.",
-    enterManually: "키를 직접 입력해서 가입하기",
   },
   admin: {
     title: "대시보드",

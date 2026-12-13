@@ -5,14 +5,13 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.admin_metrics.router import router as admin_metrics_router
 from app.config import get_settings
 from app.dev_llm import router as dev_llm_router
 from app.health import router as health_router
 from app.me import router as me_router
-from app.middleware import RequestContextMiddleware
+from app.middleware import RequestContextMiddleware, TrustedHostExceptHealth
 from app.privacy import router as privacy_router
 from app.teams import router as teams_router
 from app.worker_keys import router as worker_keys_router
@@ -47,7 +46,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     llm_gateway = LLMGateway.from_settings(settings)
     # Load Kiwi + the user dictionary once now (~1 s), not during the first upload or search.
     await asyncio.to_thread(get_analyzer)
-    pool = create_pool(settings.database_url)
+    pool = create_pool(settings.database_url, max_size=settings.db_pool_max_size)
     await pool.open(wait=True, timeout=10)  # fail fast if the DB is down
     app.state.db_pool = pool
     # Step 13: usage rows -> llm_calls (batched), daily quota counters -> PostgreSQL (shared).
@@ -63,7 +62,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings.supabase_url, settings.supabase_publishable_key, settings.documents_bucket
     )
     # Step 10: LangGraph checkpoints (own pool + schema) and the email sender (Mailpit / Resend).
-    checkpointer, checkpoint_pool = await open_checkpointer(settings.database_url)
+    checkpointer, checkpoint_pool = await open_checkpointer(
+        settings.database_url, max_size=settings.checkpoint_pool_max_size
+    )
     app.state.agent_checkpointer = checkpointer
     app.state.email_sender = create_email_sender(settings)
     try:
@@ -86,7 +87,7 @@ app = FastAPI(
 )
 
 # Middleware: the LAST one added runs FIRST. Order of a request:
-#   TrustedHost (wrong Host header -> 400) -> CORS -> RequestContext (request id, body limit,
+#   TrustedHost (wrong Host header -> 400, except GET /health for the platform's probe) -> CORS -> RequestContext (request id, body limit,
 #   security headers, friendly 500) -> Metrics (Prometheus counters/timings) -> the route.
 app.add_middleware(MetricsMiddleware)
 app.add_middleware(
@@ -103,7 +104,7 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
     expose_headers=["Content-Disposition", "Retry-After", "X-Request-ID"],  # file names, 429 waits, error ids
 )
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
+app.add_middleware(TrustedHostExceptHealth, allowed_hosts=settings.allowed_hosts)
 
 app.include_router(health_router)
 app.include_router(me_router)

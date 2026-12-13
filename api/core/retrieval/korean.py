@@ -48,9 +48,13 @@ class KoreanAnalyzer:
     lock: threading.Lock
 
 
-def load_analyzer(dict_path: Path = USER_DICT_PATH) -> KoreanAnalyzer:
-    """Load Kiwi (~0.7 s) and the user dictionary. Call through `get_analyzer()` (once)."""
-    kiwi = Kiwi()
+def load_analyzer(dict_path: Path = USER_DICT_PATH, *, load_multi_dict: bool = False) -> KoreanAnalyzer:
+    """Load Kiwi (~0.7 s) and the user dictionary. Call through `get_analyzer()` (once).
+
+    load_multi_dict=False skips Kiwi's multi-word dictionary: ~150 MB less memory, and the same
+    search terms on our documents (tests/retrieval/test_korean.py pins this). Setting:
+    KIWI_LOAD_MULTI_DICT."""
+    kiwi = Kiwi(load_multi_dict=load_multi_dict)
     entries = _read_user_dict(dict_path)
     parts: dict[str, tuple[str, ...]] = {}
     # 1) Split every word with the base model first: those pieces become the compound's parts.
@@ -87,7 +91,9 @@ def get_analyzer() -> KoreanAnalyzer:
     if _analyzer is None:
         with _analyzer_lock:
             if _analyzer is None:
-                _analyzer = load_analyzer()
+                from app.config import get_settings  # here, not at import: keeps this module light
+
+                _analyzer = load_analyzer(load_multi_dict=get_settings().kiwi_load_multi_dict)
     return _analyzer
 
 

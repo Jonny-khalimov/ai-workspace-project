@@ -82,7 +82,7 @@ const timeOf = (iso: string | null | undefined, locale: string) =>
 function stateFromAction(a: ActionOut, locale: string): ApprovalState {
   switch (a.status) {
     case "executed":
-      return { status: "executed", time: timeOf(a.executed_at, locale) };
+      return { status: "executed", time: timeOf(a.executed_at, locale), demo: a.result?.provider === "demo" };
     case "failed":
       return { status: "failed", error: a.error };
     case "rejected":
@@ -327,7 +327,7 @@ export function ChatView() {
           if (artifact?.kind === "action") {
             const state: ApprovalState =
               artifact.status === "executed"
-                ? { status: "executed", time: timeOf(null, locale) }
+                ? { status: "executed", time: timeOf(null, locale), demo: artifact.result?.provider === "demo" }
                 : artifact.status === "failed"
                   ? { status: "failed", error: artifact.error }
                   : { status: artifact.status === "expired" ? "expired" : "rejected" };

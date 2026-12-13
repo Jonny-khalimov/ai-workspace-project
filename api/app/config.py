@@ -24,6 +24,11 @@ class Settings(BaseSettings):
     # carries the identity) and used by integration tests to sign up users.
     supabase_publishable_key: str = ""
     database_url: str = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+    # Connections per pool. Production uses Supabase's SESSION pooler, which keeps one server
+    # connection per client connection, with a pool size of 15 on the free plan (shared with
+    # `supabase db push` and the dashboard). Main pool + checkpointer pool must stay well below it.
+    db_pool_max_size: int = 10
+    checkpoint_pool_max_size: int = 5
     # Supabase puts "authenticated" in the `aud` claim of logged-in users' tokens.
     jwt_audience: str = "authenticated"
 
@@ -106,13 +111,12 @@ class Settings(BaseSettings):
     # --- Documents UI + teams (Step 9) ---
     signed_url_ttl_s: int = 300  # Storage signed URLs (PDF preview, download) expire after 5 minutes
     documents_page_size_max: int = 100
-    app_url: str = "http://localhost:3000"  # frontend base URL, used to build invite links
+    app_url: str = "http://localhost:3000"  # frontend base URL, used to build the employee sign-up link
 
     # --- Employee keys (Feature 1: worker sign-up) ---
     worker_key_ttl_days: int = 7  # the database refuses more than 7
     worker_key_check_rate_limit_per_minute: int = 10  # public pre-check, per client IP
-    worker_key_lookup_rate_limit_per_minute: int = 20  # public invite-link lookups, per client IP
-    worker_key_prefix_rate_limit_per_hour: int = 20  # check + lookup, per key prefix (all IPs together)
+    worker_key_prefix_rate_limit_per_hour: int = 20  # pre-checks per key prefix (all IPs together)
 
     # --- Agent (Step 10) ---
     agent_max_steps: int = 6  # model decisions per run (each may call tools); then a friendly stop
@@ -133,7 +137,9 @@ class Settings(BaseSettings):
     # --- Email (Step 10) ---
     # "mailpit": SMTP to the local Supabase Mailpit (nothing leaves the machine; UI on :54324).
     # "resend": the Resend HTTP API (needs RESEND_API_KEY and a verified EMAIL_FROM domain).
-    email_provider: Literal["mailpit", "resend"] = "mailpit"
+    # "demo": nothing is sent; the approved email is only shown in the app (production default
+    # of the Docker image, so a public demo can never mail real people by accident).
+    email_provider: Literal["mailpit", "resend", "demo"] = "mailpit"
     email_from: str = "AI Workspace <noreply@ai-workspace.local>"
     smtp_host: str = "127.0.0.1"
     smtp_port: int = 54325  # supabase/config.jsonc: local_smtp.smtp_port
@@ -144,6 +150,10 @@ class Settings(BaseSettings):
     debug: bool = False  # DEBUG log level; refused in production
     # Host header must be one of these (TrustedHostMiddleware). "testserver" = FastAPI's TestClient.
     allowed_hosts: list[str] = ["localhost", "127.0.0.1", "::1", "testserver"]
+    # Which X-Forwarded-For entry is the real client IP, counted from the RIGHT (per-IP rate limits).
+    # 0 = no proxy: use the TCP peer address. Behind ONE trusted proxy that appends the client IP
+    # (Cloud Run's Google front end) use 1. Never the leftmost entry: the client writes that one.
+    forwarded_ip_hops: int = 0
     max_request_body_kb: int = 256  # JSON bodies; uploads have their own limit (max_upload_mb)
     max_files_per_upload: int = 1
     # Rate limits (Postgres-backed, shared by all processes). Per user unless noted.
@@ -174,6 +184,11 @@ class Settings(BaseSettings):
     parse_max_workers: int = 2  # parser processes at the same time
     # Privacy: delete conversations older than N days when an admin runs retention (None = off).
     conversation_retention_days: int | None = None
+
+    # --- Korean analyzer (Kiwi) ---
+    # Kiwi's multi-word dictionary (e.g. proper-noun phrases). Off saves ~150 MB of memory; our
+    # search terms were identical without it (pinned by tests/retrieval/test_korean.py).
+    kiwi_load_multi_dict: bool = False
 
     # --- Monitoring (Step 13) ---
     # llm_calls rows are queued in memory and written in batches: every N rows or T seconds.
@@ -283,6 +298,10 @@ def production_problems(s: Settings) -> list[str]:
         problems.append("ALLOWED_HOSTS must list the real host names (no '*')")
     if s.debug:
         problems.append("DEBUG must be false")
+    if ":6543" in s.database_url:
+        problems.append("DATABASE_URL uses the transaction pooler (port 6543); use the session pooler (5432)")
+    if "sslmode=require" not in s.database_url and "sslmode=verify-full" not in s.database_url:
+        problems.append("DATABASE_URL must end with ?sslmode=require (encrypted connection)")
     if s.email_provider == "mailpit":
         problems.append("EMAIL_PROVIDER=mailpit is for local development only")
     if s.email_provider == "resend" and not s.resend_api_key:

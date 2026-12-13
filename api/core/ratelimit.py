@@ -93,8 +93,6 @@ def configured_limits(s: Settings) -> dict[str, Limit]:
         "search_minute": Limit("search_minute", s.search_rate_limit_per_minute, minute),
         "worker_key_create_hour": Limit("worker_key_create_hour", s.worker_key_create_rate_limit_per_hour, hour),
         "worker_key_check_minute": Limit("worker_key_check_minute", s.worker_key_check_rate_limit_per_minute, minute),
-        "worker_key_lookup_minute": Limit(
-            "worker_key_lookup_minute", s.worker_key_lookup_rate_limit_per_minute, minute),
         "worker_key_prefix_hour": Limit("worker_key_prefix_hour", s.worker_key_prefix_rate_limit_per_hour, hour),
         "privacy_hour": Limit("privacy_hour", s.privacy_rate_limit_per_hour, hour),
     }
@@ -106,9 +104,20 @@ def get_rate_limiter(request: Request) -> RateLimiter:
     return limiter
 
 
+def client_ip(request: Request, hops: int) -> str:
+    """The client's IP. hops=0: the TCP peer. hops=N: the N-th X-Forwarded-For entry from the
+    RIGHT. Each trusted proxy APPENDS the address it saw, so the right end is trustworthy and
+    the left end is whatever the client wrote (spoofable: never use it for rate limits)."""
+    if hops > 0:
+        entries = [e.strip() for e in ",".join(request.headers.getlist("x-forwarded-for")).split(",") if e.strip()]
+        if len(entries) >= hops:
+            return entries[-hops]
+    return request.client.host if request.client else "unknown"
+
+
 def ip_key(request: Request) -> str:
     """Public endpoints are limited per client IP. Stored hashed: the table holds no raw IPs."""
-    host = request.client.host if request.client else "unknown"
+    host = client_ip(request, get_settings().forwarded_ip_hops)
     return "ip:" + hashlib.sha256(host.encode()).hexdigest()[:32]
 
 

@@ -49,7 +49,9 @@ def create_key(
     })
     assert res.status_code == 201, res.text
     body = res.json()
-    assert body["url"].endswith(f"/invite/{body['secret']}")
+    # The shared link is plain: no key and no company name in any URL.
+    assert body["url"].endswith("/signup?type=employee")
+    assert body["secret"] not in body["url"]
     return body["key"]["id"], body["secret"]
 
 
@@ -222,16 +224,25 @@ def test_every_mismatch_fails_with_the_same_generic_error(client: TestClient, si
     assert any(e["type"] == "worker_key_failed" for e in seen)
 
 
-def test_invite_link_preview_only_for_open_keys(client: TestClient, sign_up: SignUp, admin_db: Db) -> None:
-    admin = sign_up("Preview Corp")
+def test_the_key_is_never_taken_from_a_url(client: TestClient, sign_up: SignUp, admin_db: Db) -> None:
+    """URLs land in browser history, logs and Referer headers: the key only travels in a POST body."""
+    admin = sign_up("Url Corp")
     general = team_of(admin_db, admin)
-    key_id, secret = create_key(client, admin, [general], email=new_email())
-    res = client.post("/worker-keys/preview", json={"key": secret.lower()})
-    assert res.status_code == 200 and res.json() == {"organization_name": "Preview Corp"}
-    assert client.delete(f"/worker-keys/{key_id}", headers=auth(admin)).status_code == 204
-    gone = client.post("/worker-keys/preview", json={"key": secret})
-    assert (gone.status_code, gone.json()) == (404, INVALID)
-    assert client.post("/worker-keys/preview", json={"key": new_key()}).json() == INVALID
+    email = new_email()
+    _, secret = create_key(client, admin, [general], email=email)
+    query = {"key": secret, "email": email, "company_name": "Url Corp"}
+
+    # The pre-check ignores the query string: without a body it is refused, never looked up.
+    res = client.post("/worker-keys/check", params=query)
+    assert res.status_code == 422
+    assert client.post("/worker-keys/check", params=query, json={**query, "key": new_key()}).json() == INVALID
+    assert client.post("/worker-keys/check", json=query).status_code == 204  # the body is what counts
+
+    # The old invite-link lookup is gone (API and database).
+    assert client.post("/worker-keys/preview", json={"key": secret}).status_code in (404, 405)
+    assert client.get("/worker-keys/preview", params={"key": secret}).status_code in (404, 405)
+    gone = admin_db.execute("select to_regprocedure('public.worker_key_preview(text)') as fn").fetchone()
+    assert gone == {"fn": None}
 
 
 # --- who can manage keys ---------------------------------------------------------------------
@@ -266,8 +277,6 @@ def test_members_cannot_create_or_see_keys(client: TestClient, sign_up: SignUp, 
     for role, claims in (("authenticated", member.claims), ("anon", {})):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             as_role(admin_db, role, claims, "select * from public.worker_key_check('ABC-DEFG-HJKM', 'a@b.co', 'x')")
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            as_role(admin_db, role, claims, "select * from public.worker_key_preview('ABC-DEFG-HJKM')")
 
 
 def test_another_orgs_admin_cannot_see_or_revoke_keys(client: TestClient, sign_up: SignUp, admin_db: Db) -> None:

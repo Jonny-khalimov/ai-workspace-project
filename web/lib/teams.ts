@@ -61,10 +61,6 @@ export const revokeWorkerKey = (id: string) => api<void>(`/worker-keys/${id}`, {
 export const checkWorkerKey = (key: string, email: string, companyName: string) =>
   api<void>("/worker-keys/check", { method: "POST", json: { key, email, company_name: companyName }, auth: false });
 
-/** Public (no login): the company name for an invite link (/invite/<key>). */
-export const previewWorkerKey = (key: string) =>
-  api<{ organization_name: string }>("/worker-keys/preview", { method: "POST", json: { key }, auth: false });
-
 /** Same rule as the backend (app/worker_keys.py): no 0/O/1/I/L; case, spaces and dashes are optional. */
 const CODE_CHARSET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 

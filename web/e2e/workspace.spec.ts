@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { RULES_DOCX, createWorkerKey, newAccount, signUpNewOrg, submitWorkerSignup } from "./helpers";
+import { RULES_DOCX, createWorkerKey, expectEmptyWorkerForm, newAccount, signUpNewOrg, submitWorkerSignup } from "./helpers";
 
 /**
  * One admin's journey through the workspace, in order (later steps need the uploaded document).
@@ -9,6 +9,7 @@ import { RULES_DOCX, createWorkerKey, newAccount, signUpNewOrg, submitWorkerSign
 test.describe.configure({ mode: "serial" });
 
 const admin = newAccount("admin");
+const member = newAccount("member"); // joins in step 6, is added to a second team in step 9
 let page: Page;
 
 test.beforeAll(async ({ browser }) => {
@@ -82,8 +83,7 @@ test("5. the admin dashboard loads with its KPI cards", async () => {
 
 const GENERIC_ERROR = "키, 이메일 또는 회사명이 올바르지 않습니다";
 
-test("6. an employee key's invite link pre-fills the worker form and joins the SAME organization", async ({ browser }) => {
-  const member = newAccount("member");
+test("6. the plain sign-up link opens an EMPTY employee form; the worker types company + key and joins the SAME organization", async ({ browser }) => {
   await page.goto("/workspace/teams");
   const { key, link } = await createWorkerKey(page, member.fullName, member.email);
 
@@ -92,9 +92,8 @@ test("6. an employee key's invite link pre-fills the worker form and joins the S
   const guest = await context.newPage();
   try {
     await guest.goto(link);
-    await expect(guest.locator('input[name="company_name"]')).toHaveValue(admin.company);
-    await expect(guest.locator('input[name="worker_key"]')).toHaveValue(key);
-    await submitWorkerSignup(guest, member);
+    await expectEmptyWorkerForm(guest);
+    await submitWorkerSignup(guest, member, { company: admin.company, key });
     await guest.waitForURL(/\/workspace\/chat/);
 
     await guest.getByTestId("user-menu").click();
@@ -130,7 +129,7 @@ test("7. \"Join as an employee\" by typing the key: a wrong email gets the gener
     await submitWorkerSignup(guest, { ...worker, email: `wrong-${worker.email}` }, { company: `㈜ ${admin.company}`, key: typedKey });
     await expect(guest.getByTestId("signup-error")).toHaveText(GENERIC_ERROR);
 
-    await submitWorkerSignup(guest, worker);
+    await submitWorkerSignup(guest, worker, { company: admin.company, key });
     await guest.waitForURL(/\/workspace\/chat/);
     await guest.getByTestId("user-menu").click();
     await expect(guest.getByTestId("user-org")).toContainText(admin.company);
@@ -139,7 +138,7 @@ test("7. \"Join as an employee\" by typing the key: a wrong email gets the gener
   }
 });
 
-test("8. a revoked key gets the same generic error (form and invite link)", async ({ browser }) => {
+test("8. a revoked key gets the same generic error", async ({ browser }) => {
   const late = newAccount("late");
   await page.goto("/workspace/teams");
   const { key, link } = await createWorkerKey(page, late.fullName, late.email);
@@ -151,11 +150,55 @@ test("8. a revoked key gets the same generic error (form and invite link)", asyn
   const guest = await context.newPage();
   try {
     await guest.goto(link);
-    await expect(guest.getByTestId("invite-invalid")).toBeVisible();
-    await guest.goto("/signup?type=worker");
+    await expectEmptyWorkerForm(guest);
     await submitWorkerSignup(guest, late, { company: admin.company, key });
     await expect(guest.getByTestId("signup-error")).toHaveText(GENERIC_ERROR);
     await expect(guest).toHaveURL(/\/signup/);
+  } finally {
+    await context.close();
+  }
+});
+
+test("9. Team management: the admin adds the member to a second team (\"Add to team\")", async () => {
+  // This is a PUT request from the browser: it would have caught the CORS bug where the API
+  // allowed GET/POST/PATCH/DELETE but not PUT (the browser blocked the request, the API saw only
+  // a failed OPTIONS preflight).
+  const teamName = `E2E 2팀 ${Date.now().toString(36)}`;
+  await page.goto("/workspace/teams");
+  await page.getByLabel("새 팀 이름").fill(teamName);
+  await page.getByRole("button", { name: "팀 만들기" }).click();
+  await expect(page.getByRole("button", { name: `이름 바꾸기: ${teamName}` })).toBeVisible();
+
+  const row = page.locator(`[data-testid="member-row"][data-email="${member.email}"]`);
+  await expect(row.getByText(teamName, { exact: true })).toHaveCount(0);
+  await row.getByRole("button", { name: "팀에 추가" }).click();
+  // A request blocked by CORS never gets a response: fail after 10 s instead of the test timeout.
+  const added = page.waitForResponse((r) => r.request().method() === "PUT" && r.url().includes("/members/"), {
+    timeout: 10_000,
+  });
+  await page.getByRole("menuitem", { name: teamName }).click();
+  expect((await added).status()).toBe(204);
+  await expect(page.getByText("팀에 추가했습니다")).toBeVisible();
+
+  // Saved on the server, not only shown: still there after a reload.
+  await page.reload();
+  await expect(row.getByText(teamName, { exact: true })).toBeVisible();
+  await expect(row.getByRole("button", { name: `${teamName}에서 빼기` })).toBeVisible();
+});
+
+test("10. an old /invite/<key> link redirects to the empty employee form, without the key", async ({ browser }) => {
+  const token = "OLD-INVT-KEY9";
+  const context = await browser.newContext();
+  const guest = await context.newPage();
+  const sent: string[] = [];
+  guest.on("request", (r) => sent.push(`${r.url()} ${r.headers()["referer"] ?? ""}`));
+  try {
+    await guest.goto(`/invite/${token}?company=Leak`);
+    await expect(guest).toHaveURL(/\/signup\?type=employee$/);
+    await expectEmptyWorkerForm(guest);
+    // Only the very first request (the old URL the person opened) contains the key: nothing after
+    // the redirect does (no URL, no Referer header), so no page or API call can log it.
+    expect(sent.slice(1).filter((line) => line.includes(token) || line.includes("Leak"))).toEqual([]);
   } finally {
     await context.close();
   }

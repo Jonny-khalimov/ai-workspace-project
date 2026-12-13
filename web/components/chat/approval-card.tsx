@@ -13,6 +13,7 @@ import { useI18n } from "@/lib/i18n";
 export type ApprovalState = {
   status: "pending" | "submitting" | "executed" | "failed" | "rejected" | "expired";
   time?: string; // when it was executed
+  demo?: boolean; // EMAIL_PROVIDER=demo: approved, but no mail actually left the server
   error?: string | null;
 };
 
@@ -275,6 +276,11 @@ export function ApprovalCard({ approval, state, onApprove, onReject }: Props) {
       ) : state.status === "executed" ? (
         <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-emerald-600">
           {isEmail ? t("agent.sent", { time: state.time ?? "" }) : t("agent.created", { time: state.time ?? "" })}
+          {state.demo && (
+            <span className="w-full text-xs font-normal text-muted-foreground" data-testid="email-demo-note">
+              {t("agent.demoNotSent")}
+            </span>
+          )}
           {!isEmail && (
             <Button size="sm" variant="outline" className="ml-auto" onClick={() => void download()}>
               <Download />
