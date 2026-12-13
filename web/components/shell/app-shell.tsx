@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Bell,
   Check,
   ChevronsUpDown,
   FileText,
@@ -24,6 +25,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 
+import { ActivityBell } from "@/components/activity/activity-bell";
 import { DeleteAccountDialog } from "@/components/privacy/delete-dialogs";
 import { Button } from "@/components/ui/button";
 import {
@@ -37,6 +39,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { reportLogout } from "@/lib/activity";
 import { type AgentSettings, getAgentSettings } from "@/lib/agent";
 import { errorMessage } from "@/lib/api";
 import { type Locale, type MessageKey, translate, useI18n } from "@/lib/i18n";
@@ -52,6 +55,7 @@ const NAV: NavItem[] = [
   { href: "/workspace/documents", label: "nav.documents", icon: FileText },
   { href: "/workspace/teams", label: "nav.teams", icon: Users, adminOnly: true },
   { href: "/workspace/admin", label: "nav.dashboard", icon: LayoutDashboard, adminOnly: true },
+  { href: "/workspace/activity", label: "nav.activity", icon: Bell, adminOnly: true },
 ];
 
 // Collapsed sidebar: remembered in localStorage (same pattern as the locale).
@@ -79,6 +83,7 @@ const subscribeCollapsed = (l: () => void) => {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { t } = useI18n();
+  const { me } = useWorkspace();
   const collapsed = useSyncExternalStore(subscribeCollapsed, readCollapsed, () => false);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -132,7 +137,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Menu />
           </Button>
           <TeamSwitcher />
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-1">
+            {me.role === "admin" && <ActivityBell />}
             <UserMenu />
           </div>
         </header>
@@ -252,6 +258,7 @@ function UserMenu() {
 
   async function logout() {
     setLoggingOut(true);
+    await reportLogout(); // first: it needs the token that signOut() ends
     await createClient().auth.signOut(); // clears the session cookies
     router.replace("/login");
     router.refresh();
@@ -323,7 +330,9 @@ function UserMenu() {
                       ? "agent.emailMailpit"
                       : emailMode.email_provider === "demo"
                         ? "agent.emailDemo"
-                        : "agent.emailResend",
+                        : emailMode.email_provider === "smtp"
+                          ? "agent.emailSmtp"
+                          : "agent.emailResend",
                   )}
                 </span>
               </DropdownMenuLabel>

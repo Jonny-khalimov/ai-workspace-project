@@ -6,6 +6,7 @@
     injection_action     the agent proposed an email/calendar action after reading flagged text
     rate_limited         a user hit a rate limit (logged once per window, not per request)
     worker_key_failed    an employee key was rejected (unknown, wrong email/company, expired, ...)
+    login_failed         a failed login for an address that belongs to no organization
     account_deleted / organization_deleted / retention_purge   privacy operations
 
 Written with the backend's own role (users can't write or delete events); admins read their
@@ -27,7 +28,7 @@ logger = logging.getLogger("security")
 
 type EventType = Literal[
     "canary_leak", "blocked_recipient", "injection_flagged", "injection_action", "rate_limited",
-    "worker_key_failed", "account_deleted", "organization_deleted", "retention_purge",
+    "worker_key_failed", "login_failed", "account_deleted", "organization_deleted", "retention_purge",
 ]
 type Severity = Literal["info", "warning", "critical"]
 

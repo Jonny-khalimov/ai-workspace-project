@@ -7,6 +7,7 @@ import { useState, type FormEvent } from "react";
 import { Field } from "@/components/form-field";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { reportLoginFailed } from "@/lib/activity";
 import { useI18n } from "@/lib/i18n";
 import { createClient } from "@/lib/supabase/client";
 
@@ -23,13 +24,17 @@ export function LoginForm() {
     setError(null);
     setPending(true);
     const form = new FormData(event.currentTarget);
+    const email = String(form.get("email")).trim();
     const { error } = await createClient().auth.signInWithPassword({
-      email: String(form.get("email")),
+      email,
       password: String(form.get("password")),
     });
     setPending(false);
     if (error) {
-      setError(error.message);
+      // One message for every cause (wrong password, unknown email, not confirmed, too many tries).
+      // Only the admins of this person's organization see the exact reason.
+      reportLoginFailed(email, error.code);
+      setError(t("auth.loginFailed"));
       return;
     }
     // refresh() makes Server Components re-render with the new session cookie.
@@ -48,7 +53,11 @@ export function LoginForm() {
           {deleted && <p className="rounded-md bg-muted p-2 text-sm">{t("auth.accountDeleted")}</p>}
           <Field id="email" label={t("auth.email")} type="email" autoComplete="email" />
           <Field id="password" label={t("auth.password")} type="password" autoComplete="current-password" />
-          {error && <p className="text-sm text-destructive">{error}</p>}
+          {error && (
+            <p role="alert" className="text-sm text-destructive" data-testid="login-error">
+              {error}
+            </p>
+          )}
         </CardContent>
         <CardFooter className="mt-4 flex flex-col gap-3">
           <Button type="submit" className="w-full" disabled={pending}>

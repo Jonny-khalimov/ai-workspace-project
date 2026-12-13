@@ -28,6 +28,7 @@ const POLICY: Record<Locale, Policy> = {
           "대화: 질문, AI 답변, 인용 출처, 답변에 대한 피드백(좋아요/싫어요). 대화 기록 표시와 품질 개선에 사용합니다.",
           "AI 작업 기록: 작업 단계, 승인 요청(이메일·일정 초안), 승인/거절 결과, 생성한 보고서. 사람이 승인한 작업만 실행하기 위해 보관합니다.",
           "보안 기록: 요청 한도 초과, 차단된 받는 사람, 의심 문서 등 보안 이벤트. 이메일·전화번호 등은 가려서(마스킹) 저장하며 관리자만 볼 수 있습니다.",
+          "활동 기록: 멤버의 가입·로그인·로그아웃·계정 삭제, 실패한 가입·로그인 시도와 그 이유, 가입 키 발송 결과, 브라우저와 기기 종류. 소속 회사의 관리자에게만 보이며 계정 보안 확인에 사용합니다. 멤버가 아닌 사람의 이메일은 가려서 저장하고, IP 주소와 위치는 저장하지 않습니다.",
           "요청 횟수 기록: 남용 방지를 위한 짧은 기간의 카운터. 로그인 전 요청은 IP 주소가 아니라 IP의 해시값만 저장합니다.",
         ],
       },
@@ -36,6 +37,7 @@ const POLICY: Record<Locale, Policy> = {
         items: [
           "계정·문서·대화: 사용자가 삭제하거나 계정·회사를 삭제할 때까지 보관합니다.",
           "관리자는 오래된 대화를 자동 삭제하는 보관 기간을 설정할 수 있습니다(기본값: 꺼짐).",
+          "활동 기록: 90일 후 삭제합니다.",
           "답변 캐시: 최대 7일. 승인 요청: 30분 후 만료. 요청 횟수 카운터: 짧은 시간 창이 지나면 정리됩니다.",
           "서버 로그에는 질문, 문서 내용, 이메일 본문을 기록하지 않습니다(크기와 ID만 기록).",
         ],
@@ -44,6 +46,7 @@ const POLICY: Record<Locale, Policy> = {
         title: "3. AI 서비스 제공자 (국외 처리)",
         items: [
           "호스팅: 데이터베이스·로그인·업로드 파일은 Supabase(서울 리전), API 서버는 Google Cloud Run(서울 리전), 웹 화면은 Vercel에서 제공합니다.",
+          "이메일 발송: 가입 인증, 직원 가입 키, 승인한 업무 메일은 Gmail(Google, 미국)로 발송될 수 있습니다. 받는 사람 주소와 메일 내용이 전달됩니다.",
           "Google Gemini(미국): 답변 생성, 검색어 재작성, 검색 결과 순위, 문서 벡터(임베딩), 스캔 PDF 인식.",
           "Groq(미국): Gemini를 쓸 수 없을 때의 예비 답변 모델, 그리고 문서의 프롬프트 인젝션 검사(Llama Prompt Guard).",
           "질문과 관련된 문서 조각이 답변 생성을 위해 이 서비스들로 전송됩니다. 문서 전체가 한 번에 전송되지는 않습니다.",
@@ -86,6 +89,7 @@ const POLICY: Record<Locale, Policy> = {
           "Conversations: questions, AI answers, cited sources and your feedback (thumbs up/down). Used to show your history and to improve quality.",
           "AI task history: task steps, approval requests (email and calendar drafts), your decisions and generated reports. Kept so that only actions a person approved are carried out.",
           "Security log: events such as rate-limit bursts, blocked recipients and suspicious documents. Emails and phone numbers are masked; only admins can read it.",
+          "Activity log: members' sign-ups, logins, logouts and account deletions, failed sign-up and login attempts with the reason, whether a sign-up key was delivered, and the browser and device type. Only the admins of that company see it; it is used to check account security. Addresses of people who are not members are masked, and no IP address or location is stored in it.",
           "Request counters: short-lived counters against abuse. Before login we store a hash of the IP address, never the address itself.",
         ],
       },
@@ -94,6 +98,7 @@ const POLICY: Record<Locale, Policy> = {
         items: [
           "Account, documents and conversations: until you delete them or delete your account or company.",
           "Admins can set a retention period that deletes old conversations (default: off).",
+          "Activity log: deleted after 90 days.",
           "Answer cache: up to 7 days. Approval requests: expire after 30 minutes. Request counters: cleaned up after their short window.",
           "Server logs never contain questions, document text or email bodies (only sizes and IDs).",
         ],
@@ -102,6 +107,7 @@ const POLICY: Record<Locale, Policy> = {
         title: "3. AI providers (processing outside Korea)",
         items: [
           "Hosting: the database, login and uploaded files are on Supabase (Seoul region), the API server on Google Cloud Run (Seoul region), and the web pages on Vercel.",
+          "Sending email: confirmation mails, employee sign-up keys and emails you approved may be sent through Gmail (Google, USA), which receives the recipient's address and the message.",
           "Google Gemini (USA): answers, query rewriting, ranking search results, document vectors (embeddings), reading scanned PDFs.",
           "Groq (USA): the backup answer model when Gemini is unavailable, and the prompt-injection check of documents (Llama Prompt Guard).",
           "The document pieces relevant to a question are sent to these services to write the answer; whole documents are not sent at once.",

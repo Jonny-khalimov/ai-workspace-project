@@ -1,12 +1,13 @@
 "use client";
 
-import { Check, Copy, KeyRound, Link2, Pencil, Plus, RotateCcw, Trash2, X } from "lucide-react";
+import { Check, Copy, Eye, Mail, Pencil, Plus, RotateCcw, Trash2, TriangleAlert, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/shell/page-header";
 import { GlossaryCard } from "@/components/teams/glossary-card";
+import { InviteLinkCard } from "@/components/teams/invite-link-card";
 import { RowsSkeleton } from "@/components/shell/skeletons";
 import {
   AlertDialog,
@@ -137,6 +138,7 @@ export function TeamsView() {
         <>
           <TeamsCard teams={data.teams} act={act} />
           <MembersCard members={data.members} teams={data.teams} myId={me.userId} act={act} />
+          <InviteLinkCard />
           <EmployeeKeysCard keys={data.keys} teams={data.teams} act={act} reload={load} failText={failText} />
           <GlossaryCard />
           <DangerZone orgName={me.orgName} />
@@ -368,9 +370,9 @@ function MembersCard({ members, teams, myId, act }: { members: Member[]; teams: 
 // --- employee keys -------------------------------------------------------------------------
 
 /**
- * 직원 가입 키: one key per worker, bound to their email. The key is shown once after creating
- * it (the server keeps only its hash); the list shows status and lets the admin revoke a key or
- * make a new one for the same person (which also revokes their old open key).
+ * Add a member: the server makes a key bound to that email and EMAILS it there. The admin sees the
+ * delivery status, not the key. "Resend" makes a new key (the old one stops working). Only when the
+ * email failed can the admin reveal the key, once, to pass it on by hand.
  */
 function EmployeeKeysCard({
   keys,
@@ -392,11 +394,12 @@ function EmployeeKeysCard({
   const general = teams.find((team) => team.name === "General");
   const [picked, setPicked] = useState<Set<string>>(() => new Set(general ? [general.id] : []));
   const [creating, setCreating] = useState(false);
-  const [fresh, setFresh] = useState<WorkerKeyCreated | null>(null); // shown once: only the hash is stored
+  const [undelivered, setUndelivered] = useState<WorkerKeyCreated | null>(null); // the email failed
+  const [revealed, setRevealed] = useState(false);
   const roles: Record<Role, string> = { admin: t("user.role.admin"), member: t("user.role.member") };
   const teamIds = [...picked].filter((id) => teams.some((team) => team.id === id));
-  // Hide the one-time panel once that key is revoked or replaced (it would show a dead key).
-  const shown = fresh && keys.find((k) => k.id === fresh.key.id)?.status === "unused" ? fresh : null;
+  // Hide the panel once that key is revoked or replaced (it would show a dead key).
+  const shown = undelivered && keys.find((k) => k.id === undelivered.key.id)?.status === "unused" ? undelivered : null;
 
   async function copy(text: string) {
     try {
@@ -407,11 +410,14 @@ function EmployeeKeysCard({
     }
   }
 
-  async function issue(action: () => Promise<WorkerKeyCreated>, done: string): Promise<boolean> {
+  async function issue(action: () => Promise<WorkerKeyCreated>): Promise<boolean> {
     setCreating(true);
     try {
-      setFresh(await action());
-      toast.success(done);
+      const created = await action();
+      setRevealed(false);
+      setUndelivered(created.secret ? created : null);
+      if (created.secret) toast.error(t("teams.emailFailedToast"));
+      else toast.success(t("teams.keyEmailed", { email: created.key.email }));
       await reload();
       return true;
     } catch (err) {
@@ -428,9 +434,8 @@ function EmployeeKeysCard({
       toast.error(t("teams.pickTeam"));
       return;
     }
-    const ok = await issue(
-      () => createWorkerKey({ full_name: fullName.trim(), email: email.trim(), role, team_ids: teamIds }),
-      t("teams.keyCreated"),
+    const ok = await issue(() =>
+      createWorkerKey({ full_name: fullName.trim(), email: email.trim(), role, team_ids: teamIds }),
     );
     if (ok) {
       setFullName("");
@@ -496,34 +501,35 @@ function EmployeeKeysCard({
             ))}
           </fieldset>
           <Button type="submit" className="w-fit" disabled={creating || teamIds.length === 0} data-testid="create-key">
-            <KeyRound />
-            {t("teams.createKey")}
+            <Mail />
+            {creating ? t("auth.wait") : t("teams.createKey")}
           </Button>
         </form>
 
-        {shown && (
-          <div className="flex flex-col gap-2 rounded-lg border border-primary/40 bg-primary/5 p-3" data-testid="fresh-key">
-            <p className="text-sm font-medium">{t("teams.keyFor", { name: shown.key.full_name })}</p>
-            <code
-              className="w-fit rounded-md bg-background px-3 py-2 font-mono text-lg tracking-widest"
-              data-testid="worker-key-secret"
-            >
-              {shown.secret}
-            </code>
-            {/* Two separate things: the link is plain (the same for everyone, no key in it); the key
-                is typed in by the worker. Never one URL with the key inside. */}
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <Button variant="outline" onClick={() => void copy(shown.url)} data-testid="copy-signup-link" data-link={shown.url}>
-                <Link2 />
-                {t("teams.copyLink")}
+        {shown?.secret && (
+          <div className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3" data-testid="undelivered-key">
+            <p className="flex items-center gap-2 text-sm font-medium text-destructive">
+              <TriangleAlert className="size-4 shrink-0" />
+              {t("teams.emailFailedFor", { name: shown.key.full_name, email: shown.key.email })}
+            </p>
+            {shown.key.email_error_text && <p className="text-sm">{shown.key.email_error_text[locale]}</p>}
+            <p className="text-xs text-muted-foreground">{t("teams.keyFallbackHint")}</p>
+            {revealed ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="rounded-md bg-background px-3 py-2 font-mono text-lg tracking-widest" data-testid="worker-key-secret">
+                  {shown.secret}
+                </code>
+                <Button variant="outline" onClick={() => void copy(shown.secret ?? "")}>
+                  <Copy />
+                  {t("teams.copyKey")}
+                </Button>
+              </div>
+            ) : (
+              <Button variant="outline" className="w-fit" onClick={() => setRevealed(true)} data-testid="show-key">
+                <Eye />
+                {t("teams.showKey")}
               </Button>
-              <Button variant="outline" onClick={() => void copy(shown.secret)} data-testid="copy-key">
-                <Copy />
-                {t("teams.copyKey")}
-              </Button>
-            </div>
-            <p className="text-xs font-medium">{t("teams.keyOnce")}</p>
-            <p className="text-xs text-muted-foreground">{t("teams.keyHowTo", { email: shown.key.email })}</p>
+            )}
           </div>
         )}
 
@@ -543,6 +549,11 @@ function EmployeeKeysCard({
                   <Badge variant={k.status === "unused" ? "default" : "secondary"}>{t(`teams.keyStatus.${k.status}`)}</Badge>
                   <span className="font-medium">{k.full_name}</span>
                   <span className="text-muted-foreground">{k.email}</span>
+                  {k.status === "unused" && k.email_status && (
+                    <Badge variant={k.email_status === "failed" ? "destructive" : "outline"} data-testid="key-email-status">
+                      {t(`teams.emailStatus.${k.email_status}`)}
+                    </Badge>
+                  )}
                 </div>
                 <span className="text-xs text-muted-foreground">
                   {roles[k.role]} · {k.team_names.join(", ")} ·{" "}
@@ -550,6 +561,9 @@ function EmployeeKeysCard({
                     ? t("teams.usedBy", { name: k.used_by_name ?? k.email, date: formatDateTime(k.used_at, locale) })
                     : t("teams.expires", { date: formatDateTime(k.expires_at, locale) })}
                   {k.created_by_name && ` · ${t("teams.createdBy", { name: k.created_by_name })}`}
+                  {k.status === "unused" && k.email_error_text && (
+                    <span className="text-destructive"> · {k.email_error_text[locale]}</span>
+                  )}
                 </span>
                 <div className="flex gap-1 sm:ml-auto">
                   {k.status === "unused" && (
@@ -563,7 +577,7 @@ function EmployeeKeysCard({
                       size="sm"
                       variant="ghost"
                       disabled={creating}
-                      onClick={() => void issue(() => reissueWorkerKey(k.id), t("teams.reissued"))}
+                      onClick={() => void issue(() => reissueWorkerKey(k.id))}
                     >
                       <RotateCcw />
                       {t("teams.reissue")}

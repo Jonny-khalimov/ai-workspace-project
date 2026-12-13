@@ -44,7 +44,8 @@ export default defineConfig({
       command: "uv run uvicorn app.main:app --host 127.0.0.1 --port 8000",
       cwd: path.resolve(__dirname, "../api"),
       url: "http://localhost:8000/health",
-      env: { LLM_MODE: "fake", ENVIRONMENT: "local" },
+      // mailpit = the fake mailbox of the local Supabase stack: no test can send a real email.
+      env: { LLM_MODE: "fake", ENVIRONMENT: "local", EMAIL_PROVIDER: "mailpit", SMTP_HOST: "127.0.0.1", SMTP_PORT: "54325" },
       reuseExistingServer: reuse,
       timeout: 120_000,
       stdout: "ignore",

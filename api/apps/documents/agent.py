@@ -75,7 +75,7 @@ class Recipient(BaseModel):
 
 
 class AgentSettingsOut(BaseModel):
-    email_provider: Literal["mailpit", "resend", "demo"]
+    email_provider: Literal["mailpit", "smtp", "resend", "demo"]
     email_from: str
     mailpit_url: str | None
 

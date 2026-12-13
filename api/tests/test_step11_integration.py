@@ -33,7 +33,7 @@ from tests.test_documents_integration import auth, team_of
 from tests.test_documents_integration import upload as upload_file
 from tests.test_search_integration import add_chunk, add_document, org_of
 from tests.test_step9_integration import detail_code
-from tests.test_worker_keys_integration import add_worker
+from tests.test_worker_keys_integration import add_worker, create_key
 
 pytestmark = pytest.mark.integration
 settings = get_settings()
@@ -42,8 +42,11 @@ Db = psycopg.Connection[DictRow]
 
 # Tables with RLS on and deliberately NO policy: nobody but the backend role may touch them.
 DENY_ALL_TABLES = {"rate_limits", "llm_quota_usage", "translation_snippets"}  # backend-only (service role)
-# Endpoints that work without logging in (the worker sign-up form's pre-check).
-PUBLIC_ROUTES = {("GET", "/health"), ("GET", "/ready"), ("POST", "/worker-keys/check")}
+# Endpoints that work without logging in: the sign-up form (company name of an invite link, pre-check)
+# and the reports "sign-up / login failed".
+PUBLIC_ROUTES = {("GET", "/health"), ("GET", "/ready"), ("POST", "/worker-keys/check"),
+                 ("POST", "/worker-keys/signup-failed"), ("GET", "/invite-link/{public_id}"),
+                 ("POST", "/activity/login-failed")}
 
 
 @pytest.fixture
@@ -366,8 +369,8 @@ def test_delete_organization_double_confirmation(client: TestClient, sign_up: Si
 
 def test_retention_deletes_only_old_conversations(client: TestClient, sign_up: SignUp, admin_db: Db) -> None:
     admin = sign_up("Retention Inc")
-    # Off only when BOTH retentions are off (llm_calls retention is on by default since Step 13).
-    app.dependency_overrides[get_settings] = lambda: Settings(llm_calls_retention_days=0)
+    # Off only when ALL retentions are off (llm_calls and activity retention are on by default).
+    app.dependency_overrides[get_settings] = lambda: Settings(llm_calls_retention_days=0, activity_retention_days=0)
     try:
         assert detail_code(client.post("/admin/retention/run", headers=auth(admin))) == "retention_off"
     finally:
@@ -394,6 +397,7 @@ def test_retention_deletes_only_old_conversations(client: TestClient, sign_up: S
         app.dependency_overrides.pop(get_settings, None)
     assert res.status_code == 200 and res.json() == {
         "deleted_conversations": 1, "days": 365, "deleted_llm_calls": 0, "llm_calls_days": 90,
+        "deleted_activity": 0, "activity_days": 90,
     }
     titles = [r["title"] for r in admin_db.execute(
         "select title from public.conversations where user_id = %s", (admin.user_id,)).fetchall()]
@@ -407,10 +411,9 @@ def test_security_events_are_for_admins_of_the_same_org(client: TestClient, sign
     other = sign_up("Other Audit Inc")
     # Someone tries this company's key with the wrong email: an event for THIS organization.
     admin_db.execute("delete from public.rate_limits where bucket like 'worker_key%%'")
-    res = client.post("/worker-keys", headers=auth(admin),
-                      json={"full_name": "x", "email": "right@example.com", "team_ids": [str(general)]})
+    _, key = create_key(client, admin, [general], email="right@example.com")
     bad = client.post("/worker-keys/check",
-                      json={"key": res.json()["secret"], "email": "wrong@example.com", "company_name": "Audit Inc"})
+                      json={"key": key, "email": "wrong@example.com", "company_name": "Audit Inc"})
     assert bad.status_code == 400
     assert events_of(admin_db, "worker_key_failed", org_id=org_of(admin_db, general))
 

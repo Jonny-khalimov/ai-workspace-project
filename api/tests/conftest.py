@@ -1,7 +1,7 @@
 """Shared fixtures for integration tests (they need `supabase start`)."""
 
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -12,6 +12,7 @@ import pytest
 from psycopg.rows import DictRow, dict_row
 
 from app.config import get_settings
+from core.email import EmailError, OutgoingEmail
 
 settings = get_settings()
 
@@ -30,6 +31,21 @@ class SignedUpUser:
         # verification is fine here (the /me test verifies a real one).
         claims: dict[str, Any] = jwt.decode(self.access_token, options={"verify_signature": False})
         return claims
+
+
+@dataclass
+class FakeMailbox:
+    """An EmailSender that keeps the mails in a list (or fails with a chosen code)."""
+
+    provider: str = "fake"
+    sent: list[OutgoingEmail] = field(default_factory=list)
+    fail_with: str | None = None
+
+    async def send(self, email: OutgoingEmail) -> str:
+        if self.fail_with:
+            raise EmailError("fake failure", self.fail_with)
+        self.sent.append(email)
+        return f"fake-{len(self.sent)}"
 
 
 def auth_signup(email: str, data: dict[str, str]) -> httpx.Response:

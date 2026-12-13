@@ -3,15 +3,16 @@
 import { Building2, KeyRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 import { Field, PASSWORD_PATTERN } from "@/components/form-field";
+import { SignupCheckEmail } from "@/components/signup-check-email";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { ApiError, errorMessage } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { createClient } from "@/lib/supabase/client";
-import { canonicalKey, checkWorkerKey } from "@/lib/teams";
+import { canonicalKey, checkWorkerKey, getInvitedCompany, reportSignupFailed } from "@/lib/teams";
 
 export type SignupType = "company" | "worker";
 
@@ -25,24 +26,48 @@ export type SignupType = "company" | "worker";
  * account if anything is wrong, so skipping this form and calling Auth directly does not help.
  * Every mismatch shows the same message, so the form never reveals which part was wrong.
  *
- * The admin's sign-up link is plain (/signup?type=employee): it only opens the employee tab.
- * Nothing is pre-filled from the URL; the worker types the company name and the key, so the key
- * never sits in a URL (browser history, logs, Referer headers).
+ * The company's invite link is /signup?type=employee&org=<public id>. The id is not a secret: it
+ * only fills in the company name. The key comes by email and is typed in, so it never sits in a URL
+ * (browser history, logs, Referer headers). Without a (valid) org the worker types the company name.
  */
+
+/** Supabase's error -> the code we report. "Could not send the email" has no code of its own. */
+function failureCode(error: { code?: string; message: string }): string {
+  if (error.code === "email_address_not_authorized" || /sending confirmation/i.test(error.message)) return "email_send_failed";
+  return error.code ?? "unknown";
+}
+
 export function SignupForm() {
   const { t } = useI18n();
   const router = useRouter();
   const params = useSearchParams();
   const [type, setType] = useState<SignupType>(params.get("type") === "employee" ? "worker" : "company");
   const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
+  // Set once the account waits for its email confirmation: the form is replaced by "check your email".
+  const [sentTo, setSentTo] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const worker = type === "worker";
+
+  const inviteId = params.get("org");
+  // The answer for ONE invite id; company null = the link no longer works.
+  const [invite, setInvite] = useState<{ id: string; company: string | null } | null>(null);
+  useEffect(() => {
+    if (!inviteId) return;
+    let stale = false;
+    getInvitedCompany(inviteId).then(
+      (r) => !stale && setInvite({ id: inviteId, company: r.company_name }),
+      () => !stale && setInvite({ id: inviteId, company: null }),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [inviteId]);
+  const answered = worker && inviteId !== null && invite?.id === inviteId;
+  const invitedCompany = answered ? invite.company : null;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
-    setInfo(null);
 
     const form = new FormData(event.currentTarget);
     const fullName = String(form.get("full_name")).trim();
@@ -55,11 +80,12 @@ export function SignupForm() {
       return;
     }
 
+    const signup = key ? { key, email, company_name: company, invite_id: inviteId } : null;
     setPending(true);
     try {
-      if (key) {
+      if (signup) {
         try {
-          await checkWorkerKey(key, email, company);
+          await checkWorkerKey(signup);
         } catch (err) {
           setError(err instanceof ApiError && err.code === "worker_key_invalid" ? t("signup.invalid") : errorMessage(err, t("signup.invalid")));
           return;
@@ -76,14 +102,16 @@ export function SignupForm() {
         },
       });
       if (error) {
-        // Supabase's messages are English only: show ours in the user's language.
+        // The exact reason is for the admins; the person signing up gets a general message (the
+        // password rule is about their own input, so that one is shown).
+        if (signup) reportSignupFailed(signup, failureCode(error));
         if (error.code === "weak_password") setError(t("auth.passwordRule"));
         else if (error.code === "user_already_exists" || error.code === "email_exists") setError(t("signup.alreadyRegistered"));
-        else setError(worker ? t("signup.invalid") : error.message); // worker: the trigger refused the key
+        else setError(t("signup.failed"));
         return;
       }
       if (!data.session) {
-        setInfo(t("auth.checkEmail")); // email confirmation is on (production)
+        setSentTo(email); // email confirmation is on (production)
         return;
       }
       router.replace("/workspace");
@@ -92,6 +120,8 @@ export function SignupForm() {
       setPending(false);
     }
   }
+
+  if (sentTo) return <SignupCheckEmail email={sentTo} />;
 
   return (
     <Card className="w-full max-w-md">
@@ -119,12 +149,28 @@ export function SignupForm() {
             />
           </fieldset>
           <Field id="full_name" label={t("auth.fullName")} autoComplete="name" maxLength={100} />
-          <Field
-            id="company_name"
-            label={t("auth.company")}
-            autoComplete="organization"
-            maxLength={200}
-          />
+          {invitedCompany ? (
+            <div className="flex flex-col gap-1">
+              <Field id="company_name" key="invited" label={t("auth.company")} value={invitedCompany} readOnly className="bg-muted" />
+              <button
+                type="button"
+                className="w-fit text-xs text-muted-foreground underline"
+                onClick={() => router.replace("/signup?type=employee")}
+                data-testid="wrong-company"
+              >
+                {t("signup.wrongCompany")}
+              </button>
+            </div>
+          ) : (
+            <Field
+              id="company_name"
+              key="typed"
+              label={t("auth.company")}
+              autoComplete="organization"
+              maxLength={200}
+              hint={answered ? t("signup.inviteInvalid") : undefined}
+            />
+          )}
           <Field
             id="email"
             label={t("auth.email")}
@@ -160,7 +206,6 @@ export function SignupForm() {
               {error}
             </p>
           )}
-          {info && <p className="text-sm text-muted-foreground">{info}</p>}
         </CardContent>
         <CardFooter className="mt-4 flex flex-col gap-3">
           <Button type="submit" className="w-full" disabled={pending}>

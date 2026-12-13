@@ -94,6 +94,11 @@ def configured_limits(s: Settings) -> dict[str, Limit]:
         "worker_key_create_hour": Limit("worker_key_create_hour", s.worker_key_create_rate_limit_per_hour, hour),
         "worker_key_check_minute": Limit("worker_key_check_minute", s.worker_key_check_rate_limit_per_minute, minute),
         "worker_key_prefix_hour": Limit("worker_key_prefix_hour", s.worker_key_prefix_rate_limit_per_hour, hour),
+        "invite_lookup_minute": Limit("invite_lookup_minute", s.invite_lookup_rate_limit_per_minute, minute),
+        "auth_report_minute": Limit("auth_report_minute", s.auth_report_rate_limit_per_minute, minute),
+        "logout_report_minute": Limit("logout_report_minute", s.logout_report_rate_limit_per_minute, minute),
+        "activity_failures_hour": Limit("activity_failures_hour", s.activity_failures_per_org_per_hour, hour),
+        "failed_signup_email_hour": Limit("failed_signup_email_hour", s.failed_signup_emails_per_hour, hour),
         "privacy_hour": Limit("privacy_hour", s.privacy_rate_limit_per_hour, hour),
     }
 

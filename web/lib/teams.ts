@@ -31,10 +31,14 @@ export type WorkerKey = {
   expires_at: string;
   revoked_at: string | null;
   status: KeyStatus;
+  /** null = made before keys were emailed. "sent" = the mail server accepted it. */
+  email_status: "pending" | "sent" | "failed" | null;
+  email_error: string | null;
+  email_error_text: { ko: string; en: string } | null;
 };
 
-/** The key itself is in `secret`: shown once, the server keeps only its hash. */
-export type WorkerKeyCreated = { key: WorkerKey; secret: string; url: string };
+/** `secret` (the key) is null when the email was sent. Only a FAILED email returns it, once, to pass on by hand. */
+export type WorkerKeyCreated = { key: WorkerKey; secret: string | null; url: string };
 
 export type NewWorkerKey = { full_name: string; email: string; role: Role; team_ids: string[] };
 
@@ -57,9 +61,27 @@ export const createWorkerKey = (body: NewWorkerKey) =>
 export const reissueWorkerKey = (id: string) => api<WorkerKeyCreated>(`/worker-keys/${id}/reissue`, { method: "POST" });
 export const revokeWorkerKey = (id: string) => api<void>(`/worker-keys/${id}`, { method: "DELETE" });
 
-/** Public (no login): the worker form's pre-check. Resolves = OK; any mismatch = ApiError "worker_key_invalid". */
-export const checkWorkerKey = (key: string, email: string, companyName: string) =>
-  api<void>("/worker-keys/check", { method: "POST", json: { key, email, company_name: companyName }, auth: false });
+export const getInviteLink = () => api<{ url: string }>("/invite-link");
+export const regenerateInviteLink = () => api<{ url: string }>("/invite-link/regenerate", { method: "POST" });
+
+// --- public (no login): the sign-up form ---
+
+/** The company name behind an invite link's public id. */
+export const getInvitedCompany = (publicId: string) =>
+  api<{ company_name: string }>(`/invite-link/${encodeURIComponent(publicId)}`, { auth: false });
+
+export type WorkerSignup = { key: string; email: string; company_name: string; invite_id: string | null };
+
+/** The pre-check. Resolves = OK; any mismatch = ApiError "worker_key_invalid". */
+export const checkWorkerKey = (body: WorkerSignup) =>
+  api<void>("/worker-keys/check", { method: "POST", json: body, auth: false });
+
+/** The key was fine but Supabase refused the sign-up: tell the admins why. Never shows an error. */
+export function reportSignupFailed(body: WorkerSignup, code: string): void {
+  void api<void>("/worker-keys/signup-failed", { method: "POST", json: { ...body, code }, auth: false, keepalive: true }).catch(
+    () => undefined,
+  );
+}
 
 /** Same rule as the backend (app/worker_keys.py): no 0/O/1/I/L; case, spaces and dashes are optional. */
 const CODE_CHARSET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";

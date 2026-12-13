@@ -107,7 +107,7 @@ export type ActionOut = {
 
 export type Recipient = { user_id: string; full_name: string | null; email: string; is_me: boolean };
 
-export type AgentSettings = { email_provider: "mailpit" | "resend" | "demo"; email_from: string; mailpit_url: string | null };
+export type AgentSettings = { email_provider: "mailpit" | "smtp" | "resend" | "demo"; email_from: string; mailpit_url: string | null };
 
 export const getAction = (id: string) => api<ActionOut>(`/agent/actions/${id}`);
 export const listRecipients = () => api<Recipient[]>("/agent/recipients");

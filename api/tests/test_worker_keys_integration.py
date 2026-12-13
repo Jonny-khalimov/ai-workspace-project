@@ -4,6 +4,7 @@ Run with:  uv run pytest -m integration   (needs `supabase start`)
 """
 
 import json
+import re
 from collections.abc import Callable, Iterator
 from typing import Any
 from uuid import UUID, uuid4
@@ -17,7 +18,7 @@ from psycopg.rows import DictRow
 from app.config import Settings, get_settings
 from app.main import app
 from app.worker_keys import key_hash, new_key, normalize_company_name
-from tests.conftest import SignedUpUser, auth_signup
+from tests.conftest import FakeMailbox, SignedUpUser, auth_signup
 from tests.test_documents_integration import auth, team_of
 from tests.test_search_integration import org_of
 
@@ -30,7 +31,7 @@ INVALID = {"detail": {"code": "worker_key_invalid", "message": "The key, email o
 @pytest.fixture
 def client(admin_db: Db) -> Iterator[TestClient]:
     # Every TestClient request comes from the same "IP": start each test with empty key buckets.
-    admin_db.execute("delete from public.rate_limits where bucket like 'worker_key%%'")
+    admin_db.execute("delete from public.rate_limits where key like 'ip:%%' or key like 'prefix:%%'")
     with TestClient(app) as test_client:
         yield test_client
 
@@ -43,16 +44,29 @@ def create_key(
     client: TestClient, admin: SignedUpUser, team_ids: list[UUID], *, email: str, role: str = "member",
     full_name: str = "김직원",
 ) -> tuple[str, str]:
-    """Returns (key id, the key itself)."""
+    """Returns (key id, the key itself, read from the email the worker gets)."""
+    mailbox = app.state.email_sender = FakeMailbox()
     res = client.post("/worker-keys", headers=auth(admin), json={
         "full_name": full_name, "email": email, "role": role, "team_ids": [str(t) for t in team_ids],
     })
     assert res.status_code == 201, res.text
     body = res.json()
-    # The shared link is plain: no key and no company name in any URL.
-    assert body["url"].endswith("/signup?type=employee")
-    assert body["secret"] not in body["url"]
-    return body["key"]["id"], body["secret"]
+    assert body["secret"] is None and body["key"]["email_status"] == "sent"  # the admin never sees the key
+    return body["key"]["id"], key_from(mailbox, email)
+
+
+KEY_IN_MAIL = re.compile(r"직원 가입 키: ([A-Z2-9]{3}-[A-Z2-9]{4}-[A-Z2-9]{4})")
+
+
+def key_from(mailbox: FakeMailbox, email: str) -> str:
+    """The key in the newest mail, which must have gone to exactly this address."""
+    mail = mailbox.sent[-1]
+    assert mail.to == [email.lower()]
+    found = KEY_IN_MAIL.search(mail.body)
+    assert found is not None
+    # No URL in the mail holds the key.
+    assert not any(found.group(1) in url for url in re.findall(r"https?://\S+", mail.body))
+    return found.group(1)
 
 
 def add_worker(client: TestClient, sign_up: SignUp, admin: SignedUpUser, team_ids: list[UUID],
