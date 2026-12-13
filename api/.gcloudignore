@@ -1,0 +1,19 @@
+# What `gcloud builds submit api` uploads to Cloud Build. Same idea as .dockerignore:
+# never secrets, never local environments. (Without this file gcloud would use .gitignore.)
+.gcloudignore
+.git
+.env
+.env.*
+!.env.example
+.venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage*
+coverage*.xml
+htmlcov/
+tests/
+evals/
+scripts/

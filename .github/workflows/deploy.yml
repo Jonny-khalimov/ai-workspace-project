@@ -1,32 +1,33 @@
-# Step 14: CONTINUOUS DEPLOYMENT TEMPLATE, DISABLED.
+# CONTINUOUS DEPLOYMENT TO CLOUD RUN, PREPARED BUT OFF.
 #
 # It never runs by itself: only "Run workflow" in the Actions tab (workflow_dispatch) starts it,
-# and even then every job is skipped until the repository VARIABLE `DEPLOY_ENABLED` is "true"
-# (Settings > Secrets and variables > Actions > Variables). Nothing is deployed today.
+# and every job is skipped until the repository VARIABLE `DEPLOY_ENABLED` is "true".
+# The web app is not deployed here: Vercel builds every push to main by itself.
 #
-# What it shows (see DEPLOY.md):
-#   1. gate    : the commit must have a green CI run (deploy only what CI tested)
-#   2. migrate : `supabase db push` applies new SQL migrations to the cloud database
-#   3. api     : build api/Dockerfile and deploy it to Fly.io (api/fly.toml, see DEPLOY.md)
-#   4. web     : Vercel builds and deploys web/
-#   5. verify  : /health and /ready answer on the real URL
+#   1. gate    : the commit is on main AND has a green CI run (deploy only what CI tested)
+#   2. migrate : `supabase db push` (new SQL migrations) BEFORE the new code, which may need them.
+#                Our migrations only add things, so the running old version keeps working.
+#   3. api     : build api/Dockerfile for linux/amd64, push to Artifact Registry (Seoul), and
+#                point the Cloud Run service at the new image. All other service settings
+#                (memory, secrets, env, probe) stay as configured by hand (DEPLOY.md).
+#   4. verify  : /health and /ready on the real URL
 #
-# Secrets it needs (Settings > Secrets and variables > Actions > Secrets; NOT set yet):
-#   SUPABASE_ACCESS_TOKEN   personal access token for the Supabase CLI
-#   SUPABASE_DB_PASSWORD    the cloud database password
-#   SUPABASE_PROJECT_REF    the project id (e.g. abcdefghijklmnop)
-#   FLY_API_TOKEN           deploy token for the Fly.io app (`fly tokens create deploy`)
-#   VERCEL_TOKEN            Vercel access token
-#   VERCEL_ORG_ID           Vercel team / user id
-#   VERCEL_PROJECT_ID       Vercel project id
-# Variables (not secret): DEPLOY_ENABLED, API_PUBLIC_URL (e.g. https://api.example.com)
-name: Deploy (template, disabled)
+# Google login without any key file: Workload Identity Federation. GitHub gives this run a
+# short-lived OIDC token; Google trusts it only for THIS repository and lets it act as the
+# deployer service account for the run. Nothing long-lived to leak.
+#
+# Repository VARIABLES (not secret): DEPLOY_ENABLED, GCP_PROJECT_ID, GCP_WIF_PROVIDER
+#   (projects/<number>/locations/global/workloadIdentityPools/github/providers/github),
+#   GCP_DEPLOY_SA (ai-workspace-deployer@<project>.iam.gserviceaccount.com), API_PUBLIC_URL,
+#   SUPABASE_PROJECT_REF
+# Repository SECRETS: SUPABASE_ACCESS_TOKEN, SUPABASE_DB_PASSWORD
+name: Deploy API (manual)
 
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Commit SHA or branch to deploy (must have passed CI)"
+        description: "Commit SHA or branch on main to deploy (must have passed CI)"
         required: true
         default: main
 
@@ -38,9 +39,14 @@ concurrency:
   group: deploy-production
   cancel-in-progress: false
 
+env:
+  REGION: asia-northeast3
+  SERVICE: ai-workspace-api
+  IMAGE: asia-northeast3-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/ai-workspace/api
+
 jobs:
   gate:
-    name: Gate (CI must be green for this commit)
+    name: Gate (on main, CI green)
     if: vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -53,15 +59,18 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
+          fetch-depth: 0
       - id: sha
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: The commit must be on main
+        run: git merge-base --is-ancestor "${{ steps.sha.outputs.sha }}" origin/main
       - name: Require a successful CI run on this exact commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          conclusion=$(gh run list --workflow ci.yml --commit "${{ steps.sha.outputs.sha }}" \
+          ok=$(gh run list --workflow ci.yml --commit "${{ steps.sha.outputs.sha }}" \
             --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
-          if [ "$conclusion" = "0" ]; then
+          if [ "$ok" = "0" ]; then
             echo "::error::No successful CI run for ${{ steps.sha.outputs.sha }}. Deploy only what CI tested."
             exit 1
           fi
@@ -71,7 +80,7 @@ jobs:
     needs: gate
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: production # add required reviewers on this environment for a manual approval step
+    environment: production # add required reviewers here for a manual "approve deploy" button
     steps:
       - uses: actions/checkout@v7
         with:
@@ -84,63 +93,55 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
         run: |
-          supabase link --project-ref "${{ secrets.SUPABASE_PROJECT_REF }}"
+          supabase link --project-ref "${{ vars.SUPABASE_PROJECT_REF }}"
           supabase db push
 
   api:
-    name: Deploy API (Fly.io)
+    name: Build (amd64) and deploy to Cloud Run
     needs: [gate, migrate]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: ubuntu-latest # an amd64 runner: the image is built natively for Cloud Run
+    timeout-minutes: 30
     environment: production
+    permissions:
+      contents: read
+      id-token: write # the OIDC token for Workload Identity Federation
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.gate.outputs.sha }}
-      - uses: superfly/flyctl-actions/setup-flyctl@1.5
-      - name: Build api/Dockerfile on Fly's builder and roll out (runtime secrets are set in Fly, not here)
-        working-directory: api
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-        run: flyctl deploy --remote-only --config fly.toml
-
-  web:
-    name: Deploy web (Vercel)
-    needs: [gate, api]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    environment: production
-    defaults:
-      run:
-        working-directory: web
-    env:
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-    steps:
-      - uses: actions/checkout@v7
+      - uses: google-github-actions/auth@v3
         with:
-          ref: ${{ needs.gate.outputs.sha }}
-      - uses: actions/setup-node@v7
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Docker login to Artifact Registry (short-lived token)
+        run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
         with:
-          node-version-file: .nvmrc
-      - name: Build and deploy with the Vercel CLI (env vars come from the Vercel project)
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          context: api
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE }}:${{ needs.gate.outputs.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Roll out the new image (keeps every other service setting)
         run: |
-          npx --yes vercel@latest pull --yes --environment=production --token="$VERCEL_TOKEN"
-          npx --yes vercel@latest build --prod --token="$VERCEL_TOKEN"
-          npx --yes vercel@latest deploy --prebuilt --prod --token="$VERCEL_TOKEN"
+          gcloud run services update "$SERVICE" --region "$REGION" \
+            --image "${IMAGE}:${{ needs.gate.outputs.sha }}"
 
   verify:
     name: Post-deploy check
-    needs: [api, web]
+    needs: api
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Wait for /health, then require /ready (database, storage, LLM)
+        env:
+          API: ${{ vars.API_PUBLIC_URL }}
         run: |
           for i in $(seq 1 30); do
-            curl -sSf "${{ vars.API_PUBLIC_URL }}/health" && break
-            sleep 10 # a free host may be waking up from sleep
+            curl -sSf --max-time 30 "$API/health" && break
+            sleep 10
           done
-          curl -sSf "${{ vars.API_PUBLIC_URL }}/ready"
+          curl -sSf --max-time 30 "$API/ready"

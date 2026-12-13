@@ -1,0 +1,24 @@
+# Builds api/Dockerfile on Google Cloud Build (linux/amd64, which Cloud Run needs) and pushes it
+# to Artifact Registry in Seoul. Run from the repo root (see DEPLOY.md):
+#
+#   gcloud builds submit api --config api/cloudbuild.yaml --substitutions=_TAG=$(git rev-parse --short HEAD)
+#
+# Nothing secret is in the image: runtime secrets come from Secret Manager at deploy time.
+substitutions:
+  _REGION: asia-northeast3
+  _REPO: ai-workspace
+  _IMAGE: api
+  _TAG: manual
+steps:
+  - name: gcr.io/cloud-builders/docker
+    env: ["DOCKER_BUILDKIT=1"] # the Dockerfile uses BuildKit cache/bind mounts
+    args:
+      - build
+      - --platform=linux/amd64
+      - --tag=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_IMAGE}:${_TAG}
+      - .
+images:
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_IMAGE}:${_TAG}
+options:
+  logging: CLOUD_LOGGING_ONLY
+timeout: 1200s

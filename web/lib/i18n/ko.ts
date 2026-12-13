@@ -151,6 +151,7 @@ export const ko = {
     riskAcknowledge: "경고를 확인했고, 내용을 직접 검토했습니다",
     sending: "처리 중…",
     sent: "✓ 전송됨 · {time}",
+    demoNotSent: "데모 모드: 실제로 메일을 보내지 않았습니다. 위 내용이 발송될 메일입니다.",
     created: "✓ 일정 생성됨 · {time}",
     failed: "실행하지 못했습니다: {error}",
     rejected: "취소했습니다. 아무것도 보내지 않았습니다.",
@@ -169,6 +170,7 @@ export const ko = {
     emailMode: "메일 모드",
     emailMailpit: "Mailpit (로컬 테스트)",
     emailResend: "Resend (실제 발송)",
+    emailDemo: "데모 (앱에만 표시, 발송 안 함)",
     openMailpit: "Mailpit 열기",
   },
   search: {

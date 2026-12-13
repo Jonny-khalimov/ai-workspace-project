@@ -14,14 +14,18 @@ type DbConnection = AsyncConnection[DictRow]
 type DbPool = AsyncConnectionPool[DbConnection]
 
 
-def create_pool(database_url: str) -> DbPool:
-    """Create the pool closed; it is opened in the app's lifespan."""
+def create_pool(database_url: str, max_size: int = 10) -> DbPool:
+    """Create the pool closed; it is opened in the app's lifespan.
+
+    Works through Supabase's SESSION pooler: one server connection per pool connection, so
+    `set local role`, `set_config(..., true)` and psycopg's prepared statements behave exactly
+    as on a direct connection. (The TRANSACTION pooler would need prepare_threshold=None.)"""
     return AsyncConnectionPool(
         database_url,
         connection_class=AsyncConnection[DictRow],
         kwargs={"row_factory": dict_row},
         min_size=1,
-        max_size=10,
+        max_size=max_size,
         open=False,
     )
 

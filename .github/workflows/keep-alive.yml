@@ -1,0 +1,32 @@
+# Supabase pauses a FREE project after about a week with too little database activity.
+# Once a day this calls the API's /ready, which runs `select 1` on the database through the
+# pooler (and wakes Cloud Run from zero for a minute or two, well inside the free tier).
+#
+# Needs the repository VARIABLE API_PUBLIC_URL (e.g. https://ai-workspace-api-123.asia-northeast3.run.app).
+# Without it the job does nothing. Note: GitHub turns off scheduled workflows in a repository
+# with no activity for 60 days; re-enable it in the Actions tab if that happens.
+name: Keep-alive
+
+on:
+  schedule:
+    - cron: "17 3 * * *" # daily, 12:17 KST (an odd minute: the top of the hour is crowded)
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    if: vars.API_PUBLIC_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: GET /ready (retries while the instance starts)
+        env:
+          API: ${{ vars.API_PUBLIC_URL }}
+        run: |
+          for i in 1 2 3 4 5 6; do
+            if curl -sSf --max-time 60 "$API/ready"; then exit 0; fi
+            sleep 20
+          done
+          echo "::error::/ready did not answer 200. Check Cloud Run logs and the Supabase project status."
+          exit 1

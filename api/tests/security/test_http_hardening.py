@@ -134,7 +134,7 @@ SAFE_PRODUCTION: dict[str, Any] = {
     "llm_mode": "real",  # explicit: CI exports LLM_MODE=fake, which would leak in from the environment
     "supabase_url": "https://abc.supabase.co",
     "supabase_publishable_key": "sb_publishable_x",
-    "database_url": "postgresql://app:pw@db.abc.supabase.co:5432/postgres",
+    "database_url": "postgresql://postgres.abc:pw@aws-1-ap-northeast-2.pooler.supabase.com:5432/postgres?sslmode=require",
     "app_url": "https://app.example.com",
     "cors_origins": ["https://app.example.com"],
     "allowed_hosts": ["api.example.com"],
@@ -159,11 +159,19 @@ def test_safe_production_settings_start() -> None:
         ({"gemini_api_key": None}, "GEMINI_API_KEY"),
         ({"database_url": "postgresql://postgres:postgres@127.0.0.1:54322/postgres"}, "DATABASE_URL"),
         ({"email_provider": "mailpit"}, "mailpit"),
+        ({"database_url": "postgresql://postgres.abc:pw@aws-1-ap-northeast-2.pooler.supabase.com:6543/postgres?sslmode=require"}, "6543"),
+        ({"database_url": "postgresql://postgres.abc:pw@aws-1-ap-northeast-2.pooler.supabase.com:5432/postgres"}, "sslmode"),
     ],
 )
 def test_unsafe_production_settings_fail_at_startup(change: dict[str, Any], problem: str) -> None:
     with pytest.raises(ValidationError, match=problem):
         Settings(_env_file=None, **{**SAFE_PRODUCTION, **change})  # type: ignore[call-arg]
+
+
+def test_demo_email_is_allowed_in_production() -> None:
+    """The safe default of the image: approved emails are shown in the app, never sent."""
+    settings = Settings(_env_file=None, **{**SAFE_PRODUCTION, "email_provider": "demo", "resend_api_key": None})  # type: ignore[call-arg]
+    assert production_problems(settings) == []
 
 
 def test_local_settings_allow_development_values() -> None:
@@ -188,8 +196,10 @@ def test_production_app_hides_docs_and_dev_routes(monkeypatch: pytest.MonkeyPatc
         for path in ("/docs", "/redoc", "/openapi.json", "/dev/llm/status"):
             assert client.get(path).status_code == 404, path
         assert not any(getattr(r, "path", "").startswith("/dev") for r in main.app.routes)
-        wrong_host = TestClient(main.app, base_url="http://evil.example.net").get("/health")
-        assert wrong_host.status_code == 400  # TrustedHostMiddleware
+        wrong_host = TestClient(main.app, base_url="http://evil.example.net")
+        assert wrong_host.get("/me").status_code == 400  # TrustedHostMiddleware
+        # ...except the platform's startup probe: /health with whatever Host it sends.
+        assert wrong_host.get("/health").status_code == 200
         assert client.get("/health").headers["Strict-Transport-Security"].startswith("max-age=")
     finally:
         sys.modules.pop("app.main", None)

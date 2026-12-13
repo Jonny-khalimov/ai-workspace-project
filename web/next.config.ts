@@ -19,6 +19,17 @@ const isProduction = process.env.NODE_ENV === "production" && process.env.NEXT_P
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "http://127.0.0.1:54321";
 
+// Production build (Vercel): the CSP must name the REAL API and Supabase origins over https.
+// A missing variable would silently fall back to localhost (a broken site), so stop the build.
+if (isProduction) {
+  for (const [name, value] of [
+    ["NEXT_PUBLIC_API_URL", process.env.NEXT_PUBLIC_API_URL],
+    ["NEXT_PUBLIC_SUPABASE_URL", process.env.NEXT_PUBLIC_SUPABASE_URL],
+  ] as const) {
+    if (!value?.startsWith("https://")) throw new Error(`${name} must be set to an https:// URL for a production build`);
+  }
+}
+
 /** "http://127.0.0.1:54321/x" -> "http://127.0.0.1:54321" (CSP sources are origins). */
 const origin = (url: string) => new URL(url).origin;
 

@@ -51,7 +51,7 @@ CHECKPOINT_SCHEMA = "agent_checkpoints"
 PIECE_CHARS = 24  # the final answer is sent as token events of this size
 
 
-async def open_checkpointer(database_url: str) -> tuple[BaseCheckpointSaver[Any], AsyncConnectionPool[Any]]:
+async def open_checkpointer(database_url: str, max_size: int = 5) -> tuple[BaseCheckpointSaver[Any], AsyncConnectionPool[Any]]:
     """LangGraph's Postgres checkpointer in its own schema.
 
     The checkpointer creates unqualified tables (checkpoints, checkpoint_blobs, ...); its
@@ -65,7 +65,7 @@ async def open_checkpointer(database_url: str) -> tuple[BaseCheckpointSaver[Any]
         kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row,
                 "options": f"-c search_path={CHECKPOINT_SCHEMA}"},
         min_size=1,
-        max_size=5,
+        max_size=max_size,
         open=False,
     )
     await pool.open(wait=True, timeout=10)

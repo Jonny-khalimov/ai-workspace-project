@@ -21,6 +21,7 @@ from collections.abc import Collection
 
 from fastapi import HTTPException
 from starlette.datastructures import Headers, MutableHeaders
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from core.observability.request_context import new_request_id, reset_request_id, set_request_id
@@ -138,3 +139,22 @@ class RequestContextMiddleware:
             "headers": [(b"content-type", b"application/json; charset=utf-8"), (b"content-length", str(len(body)).encode())],
         })
         await send({"type": "http.response.body", "body": body})
+
+
+class TrustedHostExceptHealth:
+    """TrustedHostMiddleware for every request except GET /health.
+
+    Cloud Run's startup probe calls /health from inside the platform, and Google does not
+    document which Host header it sends. /health returns only "ok" (no data, no database),
+    so letting it through with any Host is harmless; every other path is still checked.
+    """
+
+    def __init__(self, app: ASGIApp, allowed_hosts: list[str]) -> None:
+        self.app = app
+        self.checked = TrustedHostMiddleware(app, allowed_hosts=allowed_hosts)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["path"] == "/health" and scope["method"] in ("GET", "HEAD"):
+            await self.app(scope, receive, send)
+            return
+        await self.checked(scope, receive, send)

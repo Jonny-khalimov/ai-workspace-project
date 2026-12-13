@@ -149,6 +149,7 @@ export const en: Dict = {
     riskAcknowledge: "I saw the warning and reviewed the content myself",
     sending: "Working…",
     sent: "✓ Sent · {time}",
+    demoNotSent: "Demo mode: nothing was emailed. The content above is what would have been sent.",
     created: "✓ Event created · {time}",
     failed: "Could not execute: {error}",
     rejected: "Cancelled. Nothing was sent.",
@@ -167,6 +168,7 @@ export const en: Dict = {
     emailMode: "Email mode",
     emailMailpit: "Mailpit (local testing)",
     emailResend: "Resend (real delivery)",
+    emailDemo: "Demo (shown here, not sent)",
     openMailpit: "Open Mailpit",
   },
   search: {
