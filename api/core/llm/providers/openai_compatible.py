@@ -16,7 +16,16 @@ from pydantic import BaseModel
 
 from core.llm.base import LLMProvider
 from core.llm.errors import ProviderError, ProviderTimeoutError, TransientError, error_from_status
-from core.llm.types import ChatMessage, Completion, ToolCall, ToolCompletion, ToolSpec
+from core.llm.types import (
+    AudioInput,
+    ChatMessage,
+    Completion,
+    SttCompletion,
+    SttSegment,
+    ToolCall,
+    ToolCompletion,
+    ToolSpec,
+)
 
 
 class OpenAICompatibleProvider(LLMProvider):
@@ -102,6 +111,29 @@ class OpenAICompatibleProvider(LLMProvider):
         # The schema itself is in the prompt (added by the gateway) and validated afterwards.
         params = self._params(temperature, max_tokens) | {"response_format": {"type": "json_object"}}
         return await self._complete(model, messages, params)
+
+    async def transcribe(
+        self, model: str, audio: AudioInput, *, language: str | None = None
+    ) -> SttCompletion:
+        extension = {"audio/flac": "flac", "audio/wav": "wav", "audio/ogg": "ogg"}.get(audio.mime_type, "flac")
+        try:
+            result = await self._client.audio.transcriptions.create(
+                model=model,
+                # A fixed name: the user's file name never leaves our server.
+                file=(f"audio.{extension}", audio.data, audio.mime_type),
+                response_format="verbose_json",
+                timestamp_granularities=["segment"],
+                temperature=0,
+                **({"language": language} if language else {}),
+            )
+        except (openai.APIStatusError, openai.APIConnectionError) as exc:
+            raise self._error(exc, model) from exc
+        segments = [
+            SttSegment(start=s.start, end=max(s.start, s.end), text=s.text.strip(),
+                       no_speech_prob=s.no_speech_prob or 0.0, avg_logprob=s.avg_logprob or 0.0)
+            for s in result.segments or []
+        ]
+        return SttCompletion(text=result.text, segments=segments, language=result.language)
 
     async def generate_with_tools(
         self,

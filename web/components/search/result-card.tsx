@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { useI18n } from "@/lib/i18n";
+import { meetingHref, meetingLabel } from "@/lib/meetings";
 import { pageLabel, type SearchResult } from "@/lib/search";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace";
@@ -16,8 +17,9 @@ type Props = {
   debug: boolean;
 };
 
-/** Opens the document page: PDF preview at the page, or the Chunks tab at this chunk. */
+/** Opens the meeting at that moment, or the document page: PDF preview at the page, or the Chunks tab at this chunk. */
 function resultHref(r: SearchResult): string {
+  if (r.meeting) return meetingHref(r.meeting);
   const params = new URLSearchParams({ chunk: r.chunk_id });
   if (r.page_start != null) params.set("page", String(r.page_start));
   return `/workspace/documents/${r.document_id}?${params}`;
@@ -26,7 +28,7 @@ function resultHref(r: SearchResult): string {
 export function ResultCard({ result, rank, debug }: Props) {
   const { t } = useI18n();
   const { withTeam } = useWorkspace();
-  const pages = pageLabel(result.page_start, result.page_end);
+  const pages = result.meeting ? meetingLabel(result.meeting, t) : pageLabel(result.page_start, result.page_end);
   const { scores } = result;
 
   return (

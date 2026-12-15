@@ -60,6 +60,7 @@ class GeminiProvider(LLMProvider):
                 continue
             parts = [types.Part.from_text(text=m.content)] if m.content or not m.tool_calls else []
             parts += [types.Part.from_bytes(data=img.data, mime_type=img.mime_type) for img in m.images]
+            parts += [types.Part.from_bytes(data=a.data, mime_type=a.mime_type) for a in m.audio]
             for call in m.tool_calls:
                 parts.append(types.Part(
                     function_call=types.FunctionCall(id=call.id, name=call.name, args=call.arguments),

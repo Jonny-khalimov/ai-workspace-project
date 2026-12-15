@@ -57,6 +57,28 @@ class StorageClient:
         _raise_for_status(response)
         return response.content
 
+    async def download_head(self, path: str, size: int, *, access_token: str) -> tuple[bytes, int]:
+        """The first `size` bytes and the total size: enough to check the type of a big file."""
+        response = await self._http.get(
+            self._url("authenticated", self._bucket, path), headers=self._headers(access_token, Range=f"bytes=0-{size - 1}")
+        )
+        _raise_for_status(response)
+        total = response.headers.get("content-range", "").rpartition("/")[2]
+        return response.content[:size], int(total) if total.isdigit() else len(response.content)
+
+    async def create_signed_upload_url(self, path: str, *, access_token: str) -> str:
+        """A URL that accepts ONE upload to exactly this path, valid for 2 hours (fixed by Supabase).
+
+        The browser sends the file straight to Storage, so big files never pass through this API
+        (Cloud Run refuses request bodies above 32 MB). Created AS THE USER: Storage checks the
+        INSERT policy for this path now, and signs only if it allows the upload."""
+        response = await self._http.post(self._url("upload", "sign", self._bucket, path), headers=self._headers(access_token))
+        _raise_for_status(response)
+        signed = str(response.json().get("url") or "")
+        if not signed:
+            raise StorageError(502, "Storage returned no signed upload URL")
+        return f"{self._base.removesuffix('/object')}{signed}"
+
     async def create_signed_url(
         self, path: str, *, expires_in_s: int, access_token: str, download_name: str | None = None
     ) -> str:
@@ -110,4 +132,10 @@ def _raise_for_status(response: httpx.Response) -> None:
 def get_storage(request: Request) -> StorageClient:
     """FastAPI dependency: the shared client created in the app's lifespan."""
     storage: StorageClient = request.app.state.storage
+    return storage
+
+
+def get_meeting_storage(request: Request) -> StorageClient:
+    """The client for the "meetings" bucket (recordings)."""
+    storage: StorageClient = request.app.state.meeting_storage
     return storage

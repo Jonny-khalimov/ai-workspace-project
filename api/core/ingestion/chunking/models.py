@@ -42,6 +42,10 @@ class Chunk(BaseModel):
     # Tables only: the caption / sentence before the table (max 150 chars). Kept OUT of
     # `content`, so a citation of the table never quotes the caption as table content.
     context: str | None = None
+    # Meetings (Feature 3): stored in chunks.metadata, so a citation can open the recording at this time.
+    meeting_id: str | None = None
+    meeting_date: str | None = None  # YYYY-MM-DD
+    start_s: float | None = None
 
 
 def build_embedding_text(chunk: Chunk) -> str:

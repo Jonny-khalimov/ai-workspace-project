@@ -31,6 +31,8 @@ from pydantic import BaseModel, Field
 from app.config import Settings, get_settings
 from apps.documents.router import _get_document
 from apps.documents.schemas import DocumentOut
+from apps.meetings.content import build_document
+from apps.meetings.store import load_content
 from core.auth import CurrentUser, get_current_user
 from core.db import DbPool, get_pool, service_connection, user_connection
 from core.ingestion.models import Block, ParsedDocument
@@ -157,6 +159,10 @@ async def readable_document(pool: DbPool, user: CurrentUser, storage: StorageCli
         document = await _get_document(conn, document_id)
         cur = await conn.execute("select parsed_path from public.documents where id = %s", (document_id,))
         row = await cur.fetchone()
+        # A meeting has no file: its minutes, as they are now, are the document.
+        meeting = await load_content(conn, document.meeting_id) if document.meeting_id else None
+    if meeting is not None and document.status == "ready":
+        return document, build_document(meeting)
     parsed_path = row["parsed_path"] if row else None
     if document.status != "ready" or not parsed_path:
         raise HTTPException(status.HTTP_409_CONFLICT, f"The document is not ready (status: {document.status}).")

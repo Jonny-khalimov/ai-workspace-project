@@ -16,6 +16,7 @@ from uuid import UUID
 from pydantic import BaseModel
 
 from core.rag.prompt import PromptSource
+from core.retrieval.meeting import MeetingRef
 
 # [1]  [1,2]  [1, 2]  (full-width ［1］ and lenticular 【1】, which some models write, are
 # normalized first). [1][2] = two matches.
@@ -35,6 +36,7 @@ class Citation(BaseModel):
     page_start: int | None
     page_end: int | None
     snippet: str
+    meeting: MeetingRef | None = None  # a moment in a recording instead of a page
 
 
 @dataclass(frozen=True)
@@ -61,6 +63,7 @@ def citation_for(source: PromptSource, n: int) -> Citation:
         page_start=source.page_start,
         page_end=source.page_end,
         snippet=snippet(source.content),
+        meeting=source.meeting,
     )
 
 

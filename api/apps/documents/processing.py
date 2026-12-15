@@ -130,13 +130,13 @@ async def process_document(
 
         await _set_stage(pool, user, document_id, "saving_chunks")
         model = gateway.embedding.model if gateway.embedding else ""
-        reused = await _save_chunks(pool, user, document_id, row["org_id"], row["team_id"], chunks, model)
+        reused = await save_chunks(pool, user, document_id, row["org_id"], row["team_id"], chunks, model)
 
         await _set_stage(pool, user, document_id, "indexing_keywords")
         # Kiwi is CPU work too. Heading path + content are indexed (see build_embedding_text),
         # so "15일을 부여한다" under "제10조(연차휴가)" is found by a search for 연차.
         morphs = await asyncio.to_thread(lambda: [to_content_morphs(build_embedding_text(c)) for c in chunks])
-        await _save_keywords_and_finish(pool, user, document_id, chunks, morphs, reused, parsed, parsed_path)
+        await save_keywords_and_finish(pool, user, document_id, chunks, morphs, reused, parsed.page_count, parsed_path)
         logger.info(
             "document_ready id=%s type=%s blocks=%d chunks=%d warnings=%d embeddings_reused=%d to_embed=%d",
             document_id, file_type, len(parsed.blocks), len(chunks), len(parsed.warnings),
@@ -171,7 +171,7 @@ def _chunk(parsed: ParsedDocument, settings: ChunkSettings) -> list[Chunk]:
         raise ChunkingError(CHUNKING_ERROR) from exc
 
 
-async def _save_chunks(
+async def save_chunks(
     pool: DbPool,
     user: CurrentUser,
     document_id: UUID,
@@ -212,6 +212,8 @@ async def _save_chunks(
                 c.page_start, c.page_end, c.chunk_index, c.char_count, c.token_estimate,
                 Jsonb({
                     "block_orders": c.block_orders, "overlap_chars": c.overlap_chars, "context": c.context,
+                    **({"meeting_id": c.meeting_id, "meeting_date": c.meeting_date, "start_s": c.start_s}
+                       if c.meeting_id else {}),
                     **(hit.metadata if hit else {}),
                 }),
                 hit.vector if hit else None,
@@ -235,15 +237,15 @@ async def _save_chunks(
     return reused
 
 
-async def _save_keywords_and_finish(
+async def save_keywords_and_finish(
     pool: DbPool,
     user: CurrentUser,
     document_id: UUID,
     chunks: list[Chunk],
     morphs: list[str],
     reused: int,
-    parsed: ParsedDocument,
-    parsed_path: str,
+    page_count: int | None,
+    parsed_path: str | None,
 ) -> None:
     """ONE transaction: store each chunk's Kiwi terms (Postgres fills tsv from them) and
     mark the document ready. Keyword search works from here on, before any embedding."""
@@ -263,7 +265,7 @@ async def _save_keywords_and_finish(
                 injection_scan_status = 'pending', injection_flagged_chunks = 0, updated_at = now()
             where id = %s
             """,
-            (parsed_path, parsed.page_count, len(chunks), "embedding" if to_embed else "done", reused, document_id),
+            (parsed_path, page_count, len(chunks), "embedding" if to_embed else "done", reused, document_id),
         )
 
 

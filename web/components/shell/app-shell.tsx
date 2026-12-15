@@ -11,6 +11,7 @@ import {
   Mail,
   MessageCircleQuestionMark,
   Menu,
+  Mic,
   MessagesSquare,
   PanelLeftClose,
   PanelLeftOpen,
@@ -53,9 +54,10 @@ const NAV: NavItem[] = [
   { href: "/workspace/chat", label: "nav.chat", icon: MessagesSquare },
   { href: "/workspace/search", label: "nav.search", icon: Search },
   { href: "/workspace/documents", label: "nav.documents", icon: FileText },
+  { href: "/workspace/meetings", label: "nav.meetings", icon: Mic },
   { href: "/workspace/teams", label: "nav.teams", icon: Users, adminOnly: true },
   { href: "/workspace/admin", label: "nav.dashboard", icon: LayoutDashboard, adminOnly: true },
-  { href: "/workspace/activity", label: "nav.activity", icon: Bell, adminOnly: true },
+  { href: "/workspace/activity", label: "nav.activity", icon: Bell },
 ];
 
 // Collapsed sidebar: remembered in localStorage (same pattern as the locale).
@@ -83,7 +85,6 @@ const subscribeCollapsed = (l: () => void) => {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { t } = useI18n();
-  const { me } = useWorkspace();
   const collapsed = useSyncExternalStore(subscribeCollapsed, readCollapsed, () => false);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -138,7 +139,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </Button>
           <TeamSwitcher />
           <div className="ml-auto flex items-center gap-1">
-            {me.role === "admin" && <ActivityBell />}
+            <ActivityBell />
             <UserMenu />
           </div>
         </header>

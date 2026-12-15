@@ -342,9 +342,11 @@ def test_members_and_other_organizations_cannot_read_events(client: TestClient, 
     member = add_worker(client, sign_up, admin, [team_of(admin_db, admin)])
     mine = {e["id"] for e in activity(client, admin)}
     assert mine
-    for path in ("/activity", "/activity/unread", "/activity/settings"):
-        assert client.get(path, headers=auth(member)).status_code == 403
-    assert client.post("/activity/read", headers=auth(member)).status_code == 403
+    # Members have a bell too (their own meetings, Feature 3), but none of the admins' events.
+    assert activity(client, member) == []
+    assert client.get("/activity/unread", headers=auth(member)).json()["count"] == 0
+    assert client.post("/activity/read", headers=auth(member)).is_success
+    assert client.get("/activity/settings", headers=auth(member)).status_code == 403
     assert client.patch("/activity/settings", headers=auth(member), json={"notify_failed_signups": True}).status_code == 403
     assert mine.isdisjoint(e["id"] for e in activity(client, other))
 

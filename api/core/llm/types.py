@@ -5,13 +5,35 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 type Role = Literal["system", "user", "assistant", "tool"]
-type Task = Literal["answer", "fast", "json", "vision", "rerank", "agent", "guard", "translate"]
+type Task = Literal[
+    "answer", "fast", "json", "vision", "rerank", "agent", "guard", "translate", "stt", "diarize", "minutes"
+]
 type EmbedTask = Literal["document", "query"]
 
 
 class ImageInput(BaseModel):
     data: bytes
     mime_type: str = "image/png"
+
+
+class AudioInput(BaseModel):
+    """A recording sent to a model (Feature 3). `duration_s` is needed for the limits: speech-to-text
+    quotas count seconds, and chat models bill audio as tokens per second."""
+
+    data: bytes
+    mime_type: str
+    duration_s: float
+
+
+class SttSegment(BaseModel):
+    """One phrase with its times, in seconds from the start of the audio that was sent."""
+
+    start: float
+    end: float
+    text: str
+    # Whisper's own doubts: high no_speech_prob + low avg_logprob = probably invented over silence.
+    no_speech_prob: float = 0.0
+    avg_logprob: float = 0.0
 
 
 class ToolSpec(BaseModel):
@@ -40,6 +62,7 @@ class ChatMessage(BaseModel):
     role: Role
     content: str
     images: list[ImageInput] = Field(default_factory=list)
+    audio: list[AudioInput] = Field(default_factory=list)
     tool_calls: list[ToolCall] = Field(default_factory=list)
     tool_call_id: str | None = None
     name: str | None = None
@@ -55,6 +78,7 @@ class Completion(BaseModel):
     text: str = ""
     tokens_in: int = 0
     tokens_out: int = 0
+    audio_seconds: float = 0.0  # speech-to-text is counted (and priced) in seconds
 
 
 class LLMResponse(BaseModel):
@@ -67,6 +91,7 @@ class LLMResponse(BaseModel):
     # "What this would cost on a paid tier". We use free tiers, so this is an estimate.
     estimated_cost_usd: float
     fallback_used: bool  # True if the chain's first model did not answer
+    audio_seconds: float = 0.0
 
 
 class ToolCompletion(Completion):
@@ -77,6 +102,18 @@ class ToolCompletion(Completion):
 
 class ToolResponse(LLMResponse):
     tool_calls: list[ToolCall] = Field(default_factory=list)
+
+
+class SttCompletion(Completion):
+    """A provider's transcription of one audio file."""
+
+    segments: list[SttSegment] = Field(default_factory=list)
+    language: str | None = None
+
+
+class TranscriptionResponse(LLMResponse):
+    segments: list[SttSegment] = Field(default_factory=list)
+    language: str | None = None
 
 
 class StreamChunk(BaseModel):

@@ -16,7 +16,7 @@ import { useWorkspace } from "@/lib/workspace";
 const POLL_MS = 30_000;
 const LATEST = 8;
 
-/** The bell in the top bar. Render it for admins only (the API refuses members anyway). */
+/** The bell in the top bar. Admins: the whole organization. Members: only their own meetings. */
 export function ActivityBell() {
   const { t } = useI18n();
   const { withTeam } = useWorkspace();

@@ -237,7 +237,7 @@ async def _quota_rows(pool: DbPool, gateway: LLMGateway) -> list[dict[str, Any]]
     keys = [(r.provider, r.model, quota_day(r.provider)) for r in refs.values()]
     async with service_connection(pool) as conn:  # backend-only table (not organization data)
         cur = await conn.execute(
-            "select provider, model, day, requests, tokens from public.llm_quota_usage "
+            "select provider, model, day, requests, tokens, audio_seconds from public.llm_quota_usage "
             "where (provider, model, day) in (select * from unnest(%s::text[], %s::text[], %s::date[]))",
             ([k[0] for k in keys], [k[1] for k in keys], [k[2] for k in keys]),
         )
@@ -247,12 +247,15 @@ async def _quota_rows(pool: DbPool, gateway: LLMGateway) -> list[dict[str, Any]]
         spec = get_spec(ref.model)
         u = used.get((ref.provider, ref.model), {})
         requests, tokens = int(u.get("requests", 0)), int(u.get("tokens", 0))
-        ratios = [x for x in (rate(requests, spec.requests_per_day or 0), rate(tokens, spec.tokens_per_day or 0)) if x is not None]
+        audio = round(float(u.get("audio_seconds", 0)))  # speech-to-text is limited in seconds of audio
+        limits = ((requests, spec.requests_per_day), (tokens, spec.tokens_per_day), (audio, spec.audio_seconds_per_day))
+        ratios = [x for x in (rate(used_, int(limit_ or 0)) for used_, limit_ in limits) if x is not None]
         rows.append({
             "provider": ref.provider, "model": ref.model, "day": quota_day(ref.provider).isoformat(),
             "requests": requests, "requests_per_day": spec.requests_per_day,
             "tokens": tokens, "tokens_per_day": spec.tokens_per_day,
-            "ratio": max(ratios) if ratios else None,  # the tighter of the two limits
+            "audio_seconds": audio, "audio_seconds_per_day": spec.audio_seconds_per_day,
+            "ratio": max(ratios) if ratios else None,  # the tightest of the limits
         })
     return sorted(rows, key=lambda r: -(r["ratio"] or 0))
 

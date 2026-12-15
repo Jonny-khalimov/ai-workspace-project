@@ -25,6 +25,8 @@ from apps.documents.schemas import (
     SuggestionsOut,
 )
 from apps.documents.suggestions import suggest_questions
+from apps.meetings.content import build_document
+from apps.meetings.store import load_content
 from core.auth import CurrentUser, get_current_user
 from core.db import DbConnection, DbPool, get_pool, user_connection
 from core.ingestion.detect import check_file
@@ -54,6 +56,14 @@ async def _get_document(conn: DbConnection, document_id: UUID) -> DocumentOut:
     if row is None:  # does not exist OR RLS hides it: same answer, so nothing leaks
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found")
     return DocumentOut.from_row(row)
+
+
+async def _get_file_document(conn: DbConnection, document_id: UUID) -> DocumentOut:
+    """For actions on uploaded files. A meeting's index entry is managed by /meetings."""
+    document = await _get_document(conn, document_id)
+    if document.meeting_id is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This belongs to a meeting. Use the meeting page.")
+    return document
 
 
 async def _read_limited(file: UploadFile, max_bytes: int) -> bytes:
@@ -262,7 +272,10 @@ async def list_documents(
 
 
 # Fixed SQL fragments chosen by code (never built from user input).
-SCOPE_FILTER = {"team": "d.owner_id is null", "private": "d.owner_id = auth.uid()"}
+SCOPE_FILTER = {
+    "team": "d.meeting_id is null and d.owner_id is null",
+    "private": "d.meeting_id is null and d.owner_id = auth.uid()",
+}
 
 
 def escape_like(text: str) -> str:
@@ -303,7 +316,7 @@ async def question_suggestions(
             """
             select c.heading_path[cardinality(c.heading_path)] as heading, d.title
             from public.chunks c join public.documents d on d.id = c.document_id
-            where d.status = 'ready' and cardinality(c.heading_path) > 0 and d.owner_id is null
+            where d.status = 'ready' and cardinality(c.heading_path) > 0 and d.owner_id is null and d.meeting_id is null
               and (%(team_id)s::uuid is null or d.team_id = %(team_id)s)
             order by d.created_at desc, c.chunk_index
             limit 2000
@@ -341,6 +354,9 @@ async def get_document_text(document_id: UUID, user: User, pool: Pool, storage: 
         document = await _get_document(conn, document_id)
         cur = await conn.execute("select parsed_path from public.documents where id = %s", (document_id,))
         row = await cur.fetchone()
+        meeting = await load_content(conn, document.meeting_id) if document.meeting_id else None
+    if meeting is not None and document.status == "ready":  # a meeting has no file: its minutes as blocks
+        return build_document(meeting)
     parsed_path = row["parsed_path"] if row else None
     if document.status != "ready" or not parsed_path:
         raise HTTPException(status.HTTP_409_CONFLICT, f"The text is not available (status: {document.status}).")
@@ -412,7 +428,7 @@ async def delete_document(document_id: UUID, user: User, pool: Pool, storage: St
 
 async def _delete_one(pool: DbPool, user: CurrentUser, storage: StorageClient, document_id: UUID) -> None:
     async with user_connection(pool, user.claims) as conn:
-        await _get_document(conn, document_id)  # 404 if not visible
+        await _get_file_document(conn, document_id)  # 404 if not visible
         cur = await conn.execute("select file_path, parsed_path from public.documents where id = %s", (document_id,))
         row = await cur.fetchone()
     paths = [p for p in (row["file_path"], row["parsed_path"]) if p] if row else []
@@ -437,7 +453,7 @@ async def reprocess_document(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> DocumentOut:
     async with user_connection(pool, user.claims) as conn:
-        document = await _get_document(conn, document_id)
+        document = await _get_file_document(conn, document_id)
         if document.status == "uploading":
             raise HTTPException(status.HTTP_409_CONFLICT, "The file is still uploading.")
         # Not while an embedding run is saving vectors for the old chunks (unless that run is dead).

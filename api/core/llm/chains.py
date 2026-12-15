@@ -14,7 +14,7 @@ OPENROUTER = "openrouter"
 
 TASKS: tuple[Task, ...] = get_args(Task.__value__)
 # Tasks that may have an empty chain: the app works without them (degrades gracefully).
-OPTIONAL_TASKS: frozenset[Task] = frozenset({"guard"})
+OPTIONAL_TASKS: frozenset[Task] = frozenset({"guard", "stt"})
 
 
 @dataclass(frozen=True)
@@ -41,7 +41,9 @@ def _dedupe(refs: list[ModelRef]) -> list[ModelRef]:
 
 
 def build_chains(
-    models: Mapping[str, Sequence[str]], guard: Mapping[str, Sequence[str]] | None = None
+    models: Mapping[str, Sequence[str]],
+    guard: Mapping[str, Sequence[str]] | None = None,
+    stt: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[Task, list[ModelRef]]:
     """Build chains from the ENABLED providers' model lists (order = priority).
 
@@ -63,13 +65,28 @@ def build_chains(
     guard:  the `guard` models (classifiers like Prompt Guard), in their own list. A classifier
             is NEVER part of a chat chain (it returns a score, not an answer), even if its id
             ends up in GROQ_MODEL by mistake; and a chat model is never used as the guard.
+    stt:    the `stt` models (Groq Whisper, Feature 3), also in their own list: audio in, text out.
+    minutes: the same order as translate, for the same reason (several big JSON calls per meeting).
+    diarize: the strongest Gemini model FIRST. Compared on one recording with 3 voices: 3.8-flash had
+            15 of 15 lines right, 3.5-flash-lite 10, 3.1-flash-lite 8. It needs minutes instead of
+            seconds and has 20 requests per day, but this is one background call per hour of audio.
+            With audio attached, only models that can listen are used (Gemini).
     """
 
     def refs(provider: str) -> list[ModelRef]:
         found = [ModelRef(provider, m, get_spec(m)) for m in models.get(provider, [])]
-        return [r for r in found if not r.spec.classifier]
+        return [r for r in found if not r.spec.classifier and not r.spec.speech_to_text]
+
+    def special(models: Mapping[str, Sequence[str]] | None, *, stt: bool) -> list[ModelRef]:
+        found = [ModelRef(p, m, get_spec(m)) for p, ids in (models or {}).items() for m in ids]
+        return [r for r in found if (r.spec.speech_to_text if stt else r.spec.classifier)]
 
     gemini, groq, openrouter = refs(GEMINI), refs(GROQ), refs(OPENROUTER)
+    big_json = [
+        r
+        for r in [r for r in gemini if is_lite(r.model)] + groq + [r for r in gemini if not is_lite(r.model)]
+        if r.spec.supports_json
+    ]
     chains: dict[Task, list[ModelRef]] = {
         "answer": gemini[:1] + groq[:1] + gemini[1:] + groq[1:] + openrouter,
         "fast": groq[-1:] + [r for r in gemini if is_lite(r.model)] + groq[:1] + openrouter,
@@ -82,17 +99,11 @@ def build_chains(
             + openrouter
             if r.spec.supports_tools
         ],
-        "translate": [
-            r
-            for r in [r for r in gemini if is_lite(r.model)] + groq + [r for r in gemini if not is_lite(r.model)]
-            if r.spec.supports_json
-        ],
-        "guard": [
-            ModelRef(provider, m, get_spec(m))
-            for provider, model_ids in (guard or {}).items()
-            for m in model_ids
-            if get_spec(m).classifier
-        ],
+        "translate": big_json,
+        "diarize": [r for r in gemini if not is_lite(r.model) and r.spec.supports_json] + big_json,
+        "minutes": big_json,
+        "guard": special(guard, stt=False),
+        "stt": special(stt, stt=True),
     }
     return {task: _dedupe(chain) for task, chain in chains.items()}
 

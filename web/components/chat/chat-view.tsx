@@ -5,7 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import type { ApprovalState } from "@/components/chat/approval-card";
+import { type ApprovalState, stateFromAction, timeOf } from "@/components/chat/approval-card";
 import { ChatMessage, type UiAgent, type UiMessage } from "@/components/chat/chat-message";
 import { ConversationList } from "@/components/chat/conversation-list";
 import { EmptyDocuments, useReadyCount } from "@/components/shell/empty-documents";
@@ -14,7 +14,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  type ActionOut,
   type AgentInfo,
   type AgentStep,
   type Artifact,
@@ -74,26 +73,6 @@ function upsertStep(steps: AgentStep[], step: AgentStep): AgentStep[] {
   const i = steps.findIndex((s) => s.id === step.id);
   if (i === -1) return [...steps, step];
   return steps.map((s, j) => (j === i ? { ...s, ...step } : s));
-}
-
-const timeOf = (iso: string | null | undefined, locale: string) =>
-  new Date(iso ?? Date.now()).toLocaleTimeString(locale === "ko" ? "ko-KR" : "en-US", { hour: "2-digit", minute: "2-digit" });
-
-function stateFromAction(a: ActionOut, locale: string): ApprovalState {
-  switch (a.status) {
-    case "executed":
-      return { status: "executed", time: timeOf(a.executed_at, locale), demo: a.result?.provider === "demo" };
-    case "failed":
-      return { status: "failed", error: a.error };
-    case "rejected":
-      return { status: "rejected" };
-    case "expired":
-      return { status: "expired" };
-    case "approved": // approved but not executed (the stream was cut): nothing more to do here
-      return { status: "failed", error: a.error };
-    default:
-      return { status: "pending" };
-  }
 }
 
 /** A resumed run repeats the earlier steps/results in its state: show each one only once per run. */

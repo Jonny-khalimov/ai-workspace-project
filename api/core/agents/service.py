@@ -18,7 +18,7 @@ import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -36,7 +36,7 @@ from core.agents.tools import ACTION_TOOLS, READ_TOOLS
 from core.agents.tools.base import AgentConfig, Searcher, ToolContext
 from core.email import EmailSender
 from core.llm.gateway import LLMGateway
-from core.llm.types import ChatMessage, JSONResult, LLMResponse, ToolResponse
+from core.llm.types import ChatMessage, JSONResult, LLMResponse, ToolCall, ToolResponse
 from core.rag.citations import Citation, process_citations
 from core.rag.prompt import Language, detect_language, resolve_language
 from core.rag.service import ChatEvent, friendly_error
@@ -107,6 +107,10 @@ class MeteredGateway:
         return response
 
 
+class ActionRefusedError(Exception):
+    """A prepared action was not allowed (e.g. a recipient outside the organization). Safe to show."""
+
+
 class RunNotFoundError(Exception):
     """The run does not exist or belongs to someone else."""
 
@@ -127,6 +131,7 @@ class AgentTurn:
     document_ids: list[UUID] = field(default_factory=list)
     language: Language | None = None  # Feature 2: None = the language of the question
     include_private: bool = False  # Feature 2: also use the user's own private documents
+    prepared: ToolCall | None = None  # Feature 3: the action to propose, made by a button
 
 
 @dataclass
@@ -194,6 +199,29 @@ class AgentService:
             include_private=include_private,
         )
 
+    async def propose(
+        self, request: str, claims: Claims, team_ids: list[UUID], tool: str, arguments: dict[str, Any],
+        *, language: Language | None = None,
+    ) -> dict[str, Any]:
+        """An action made by a button, not by the model (Feature 3: "send the minutes by email").
+
+        The same run, the same validation (recipient allowlist) and the same approval as an action the
+        model asks for, only without a model call. Returns what the approval card needs."""
+        turn = await self.start_turn(request, claims, team_ids, language=language)
+        turn = replace(turn, prepared=ToolCall(id=f"call_{uuid4().hex[:12]}", name=tool, arguments=arguments))
+        approval: dict[str, Any] | None = None
+        refused = ""
+        async for event in self.stream(turn):
+            if event.event == "approval_required":
+                approval = event.data
+            elif event.event == "citations":
+                refused = str(event.data.get("content") or "")
+            elif event.event == "error":
+                refused = str(event.data.get("message") or "")
+        if approval is None:
+            raise ActionRefusedError(refused)
+        return {**approval, "conversation_id": str(turn.conversation_id)}
+
     async def stream(self, turn: AgentTurn) -> AsyncIterator[ChatEvent]:
         segment = _Segment(turn.run_id, turn.conversation_id, turn.assistant_message_id, turn.claims)
         yield ChatEvent("meta", {
@@ -206,7 +234,8 @@ class AgentService:
                                                turn.team_ids, turn.question, turn.document_ids,
                                                language=turn.language, include_private=turn.include_private)
             segment.language = ctx.language
-            actions = wants_action(turn.question)
+            call = turn.prepared
+            actions = call is not None or wants_action(turn.question)
             tools = READ_TOOLS + (ACTION_TOOLS if actions else [])
             scope = [d for d in ctx.documents if d.id in set(turn.document_ids)]
             canary = new_canary()
@@ -217,9 +246,12 @@ class AgentService:
             messages = [ChatMessage(role="system", content=system)]
             messages += [ChatMessage(role=m.role, content=m.content) for m in turn.history]
             messages.append(ChatMessage(role="user", content=turn.question))
+            if call:
+                messages.append(ChatMessage(role="assistant", content="", tool_calls=[call]))
             initial: AgentState = {
                 "tool_names": [t.name for t in tools], "messages": [dump_message(m) for m in messages],
-                "pending_calls": [], "pending_action": None, "sources": [], "steps": [], "artifacts": [],
+                "pending_calls": [call.model_dump(mode="json")] if call else [], "prepared": call is not None,
+                "pending_action": None, "sources": [], "steps": [], "artifacts": [],
                 "model_calls": 0, "validation_errors": 0, "final": None, "status": "running",
                 "canary": canary, "risk": {"flagged": [], "unscanned": [], "documents": []},
             }

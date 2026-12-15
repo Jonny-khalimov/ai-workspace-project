@@ -16,7 +16,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { AgentStep, Approval, Artifact, CalendarPayload, EmailPayload } from "@/lib/agent";
 import type { Citation, MessageStatus } from "@/lib/chat";
-import { useI18n } from "@/lib/i18n";
+import { type Translate, useI18n } from "@/lib/i18n";
+import { meetingLabel } from "@/lib/meetings";
 import { pageLabel } from "@/lib/search";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace";
@@ -66,7 +67,7 @@ type Props = {
 };
 
 /** The answer as plain text with its sources, for the clipboard. */
-export function plainText(m: UiMessage, sourcesLabel: string): string {
+export function plainText(m: UiMessage, t: Translate): string {
   const body = m.content
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/`([^`]+)`/g, "$1")
@@ -74,11 +75,11 @@ export function plainText(m: UiMessage, sourcesLabel: string): string {
     .trim();
   if (m.citations.length === 0) return body;
   const lines = m.citations.map((c) => {
-    const parts = [c.document_title, ...headingTrail(c)].join(" › ");
+    const parts = [c.meeting ? meetingLabel(c.meeting, t) : c.document_title, ...headingTrail(c)].join(" › ");
     const pages = pageLabel(c.page_start, c.page_end);
     return `[${c.n}] ${parts}${pages ? ` · ${pages}` : ""}`;
   });
-  return `${body}\n\n${sourcesLabel}:\n${lines.join("\n")}`;
+  return `${body}\n\n${t("chat.copySources")}:\n${lines.join("\n")}`;
 }
 
 export function ChatMessage(props: Props) {
@@ -110,7 +111,7 @@ function AssistantMessage(props: Props) {
 
   async function copy() {
     try {
-      await navigator.clipboard.writeText(plainText(m, t("chat.copySources")));
+      await navigator.clipboard.writeText(plainText(m, t));
       toast.success(t("common.copied"));
     } catch {
       toast.error(t("common.unknownError"));
@@ -247,11 +248,12 @@ function AssistantMessage(props: Props) {
 }
 
 function SourceLabel({ c }: { c: Citation }) {
+  const { t } = useI18n();
   const path = headingTrail(c).join(" › ");
   const pages = pageLabel(c.page_start, c.page_end);
   return (
     <span className="min-w-0">
-      <span className="font-medium">{c.document_title}</span>
+      <span className="font-medium">{c.meeting ? meetingLabel(c.meeting, t) : c.document_title}</span>
       {path && <span className="text-muted-foreground"> · {path}</span>}
       {pages && <span className="text-muted-foreground"> · {pages}</span>}
     </span>

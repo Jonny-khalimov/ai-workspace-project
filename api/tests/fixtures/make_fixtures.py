@@ -3,13 +3,16 @@
     uv run python tests/fixtures/make_fixtures.py
 
 Writes 연차휴가-generated.{pdf,docx,xlsx,hwpx}, 취업규칙-generated.{docx,pdf} and
-취업규칙-v2-generated.docx (the revised version used by compare_documents)
+취업규칙-v2-generated.docx (the revised version used by compare_documents) and 회의-generated.wav (60 s tone)
 next to this file (git-ignored). Tests call
 the make_* functions directly and keep the bytes in memory.
 The real HWP files (sample.hwp, sample-report.hwp) are NOT generated: see FIXTURES_NOTICE.md.
 """
 
 import io
+import math
+import struct
+import wave
 import zipfile
 from pathlib import Path
 
@@ -373,10 +376,25 @@ RULES_MAKERS = {"docx": make_rules_docx, "pdf": make_rules_pdf}
 RULES_V2_MAKERS = {"docx": make_rules_v2_docx}
 
 
+def make_wav(seconds: float, rate: int = 8000) -> bytes:
+    """A quiet 220 Hz tone (not silence, so a real decoder finds sound too)."""
+    period = [int(2000 * math.sin(2 * math.pi * 220 * i / rate)) for i in range(rate)]
+    second = struct.pack(f"<{rate}h", *period)
+    data = (second * (int(seconds) + 1))[: int(seconds * rate) * 2]
+    out = io.BytesIO()
+    with wave.open(out, "wb") as file:
+        file.setnchannels(1)
+        file.setsampwidth(2)
+        file.setframerate(rate)
+        file.writeframes(data)
+    return out.getvalue()
+
+
 def main() -> None:
     outputs = [(f"연차휴가-generated.{ext}", make) for ext, make in MAKERS.items()]
     outputs += [(f"취업규칙-generated.{ext}", make) for ext, make in RULES_MAKERS.items()]
     outputs += [(f"취업규칙-v2-generated.{ext}", make) for ext, make in RULES_V2_MAKERS.items()]
+    outputs.append(("회의-generated.wav", lambda: make_wav(60)))  # LLM_MODE=fake "hears" its fixed meeting in it
     for name, make in outputs:
         path = HERE / name
         path.write_bytes(make())

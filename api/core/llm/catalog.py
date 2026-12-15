@@ -17,6 +17,9 @@ Free-tier limits from AI Studio, checked 2026-12-06 (updated 2026-12-09). Google
 Groq limits: Groq docs + the `x-ratelimit-limit-*` headers our key receives
   (RPM 30, TPM 8,000, RPD 1,000, 200K tokens/day).
 Context windows: the provider's model-list API.
+Speech-to-text (Groq Whisper, Feature 3): Groq docs, Free plan, checked 2026-12-15, and the
+  `x-ratelimit-limit-requests: 100` header our key receives. Per model: RPM 10, RPD 100,
+  1,800 audio seconds per HOUR, 7,200 audio seconds per DAY, 25 MB per file.
 """
 
 from dataclasses import dataclass
@@ -29,6 +32,9 @@ class ModelSpec:
     supports_tools: bool = False
     supports_vision: bool = False
     supports_embeddings: bool = False
+    supports_audio: bool = False  # can listen to a recording inside a chat prompt (Gemini)
+    # Speech-to-text (Whisper): audio in, segments out. Never used for chat tasks.
+    speech_to_text: bool = False
     # A classifier (e.g. Prompt Guard) returns a score, not text: never used for chat tasks.
     classifier: bool = False
     # Free-tier limits. None = no limit we know of.
@@ -36,6 +42,8 @@ class ModelSpec:
     tokens_per_minute: int | None = None
     requests_per_day: int | None = None
     tokens_per_day: int | None = None
+    audio_seconds_per_hour: int | None = None
+    audio_seconds_per_day: int | None = None
 
 
 MODEL_CATALOG: dict[str, ModelSpec] = {
@@ -45,6 +53,7 @@ MODEL_CATALOG: dict[str, ModelSpec] = {
         supports_json=True,
         supports_tools=True,
         supports_vision=True,
+        supports_audio=True,
         rpm=5,
         tokens_per_minute=250_000,
         requests_per_day=20,
@@ -54,6 +63,7 @@ MODEL_CATALOG: dict[str, ModelSpec] = {
         supports_json=True,
         supports_tools=True,
         supports_vision=True,
+        supports_audio=True,
         rpm=15,
         tokens_per_minute=250_000,
         requests_per_day=500,
@@ -63,6 +73,7 @@ MODEL_CATALOG: dict[str, ModelSpec] = {
         supports_json=True,
         supports_tools=True,
         supports_vision=True,
+        supports_audio=True,
         rpm=15,
         tokens_per_minute=250_000,
         requests_per_day=200,  # GUESS
@@ -121,9 +132,28 @@ MODEL_CATALOG: dict[str, ModelSpec] = {
         requests_per_day=14_400,
         tokens_per_day=500_000,
     ),
+    # --- Groq: Whisper (speech-to-text, Feature 3) ---
+    "whisper-large-v3": ModelSpec(
+        max_context_tokens=448,
+        speech_to_text=True,
+        rpm=10,
+        requests_per_day=100,
+        audio_seconds_per_hour=1_800,
+        audio_seconds_per_day=7_200,
+    ),
+    "whisper-large-v3-turbo": ModelSpec(
+        max_context_tokens=448,
+        speech_to_text=True,
+        rpm=10,
+        requests_per_day=100,
+        audio_seconds_per_hour=1_800,
+        audio_seconds_per_day=7_200,
+    ),
     # --- Step 14: the offline FakeProvider (LLM_MODE=fake). No limits: it never calls a network.
     # Context kept at 128K so prompt budgets behave like a real model's.
-    "fake-llm": ModelSpec(max_context_tokens=131_072, supports_json=True, supports_tools=True, supports_vision=True),
+    "fake-llm": ModelSpec(max_context_tokens=131_072, supports_json=True, supports_tools=True, supports_vision=True,
+                          supports_audio=True),
+    "fake-whisper": ModelSpec(max_context_tokens=448, speech_to_text=True),
     "fake-guard": ModelSpec(max_context_tokens=512, classifier=True),
     "fake-embedding": ModelSpec(max_context_tokens=2048, supports_embeddings=True),
 }

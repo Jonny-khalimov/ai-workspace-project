@@ -25,6 +25,17 @@ PRICES: dict[str, Price] = {
 }
 
 
+# USD per hour of audio (Groq pricing page, checked 2026-12-15). A request is billed as at least 10 s.
+AUDIO_PRICES_PER_HOUR: dict[str, float] = {"whisper-large-v3": 0.111, "whisper-large-v3-turbo": 0.04}
+MIN_BILLED_AUDIO_S = 10.0
+
+
+def estimate_audio_cost_usd(model: str, audio_seconds: float) -> float:
+    if audio_seconds <= 0:
+        return 0.0
+    return round(max(audio_seconds, MIN_BILLED_AUDIO_S) / 3600 * AUDIO_PRICES_PER_HOUR.get(model, 0.0), 8)
+
+
 def estimate_cost_usd(model: str, tokens_in: int, tokens_out: int) -> float:
     """Unknown models cost 0. OpenRouter ':free' models cost 0 by definition."""
     if model.endswith(":free"):

@@ -1,11 +1,13 @@
 "use client";
 
-import { KeyRound, LogIn, LogOut, MailCheck, MailX, TriangleAlert, UserMinus, UserPlus } from "lucide-react";
+import { KeyRound, LogIn, LogOut, MailCheck, MailX, Mic, MicOff, TriangleAlert, UserMinus, UserPlus } from "lucide-react";
+import Link from "next/link";
 
 import { Badge } from "@/components/ui/badge";
 import type { ActivityEvent, ActivityType } from "@/lib/activity";
 import { formatDateTime, useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { useWorkspace } from "@/lib/workspace";
 
 const ICONS: Record<ActivityType, typeof LogIn> = {
   member_signed_up: UserPlus,
@@ -17,11 +19,14 @@ const ICONS: Record<ActivityType, typeof LogIn> = {
   key_emailed: MailCheck,
   key_email_failed: MailX,
   key_revoked: KeyRound,
+  meeting_processed: Mic,
+  meeting_failed: MicOff,
 };
 
 /** One event, used by the bell (compact) and the activity page. Failures are red, with the reason. */
 export function ActivityItem({ event, compact = false }: { event: ActivityEvent; compact?: boolean }) {
   const { t, locale } = useI18n();
+  const { withTeam } = useWorkspace();
   const Icon = ICONS[event.type];
   const reason = locale === "ko" ? event.reason_ko : event.reason_en;
   const who = event.name ?? event.email ?? t("activity.someone");
@@ -41,6 +46,11 @@ export function ActivityItem({ event, compact = false }: { event: ActivityEvent;
           {who}
           {event.name && event.email && <span className="font-normal text-muted-foreground"> ({event.email})</span>}
         </p>
+        {event.meeting_id && (
+          <Link href={withTeam(`/workspace/meetings/${event.meeting_id}`)} className="w-fit text-primary hover:underline">
+            {event.meeting_title}
+          </Link>
+        )}
         {reason && (
           <p className={cn("text-xs", event.failed ? "text-destructive" : "text-muted-foreground")}>
             {reason}

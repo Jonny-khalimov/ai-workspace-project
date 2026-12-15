@@ -1,4 +1,4 @@
-/** Activity notifications: what admins read, and what the login/logout code reports. */
+/** Activity notifications: what admins (and, for their own meetings, members) read, and what the login/logout code reports. */
 
 import { api, query } from "@/lib/api";
 
@@ -12,6 +12,8 @@ export const ACTIVITY_TYPES = [
   "key_emailed",
   "key_email_failed",
   "key_revoked",
+  "meeting_processed",
+  "meeting_failed",
 ] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
 
@@ -33,6 +35,9 @@ export type ActivityEvent = {
   source: "server" | "database" | "client";
   device: string | null;
   request_id: string | null;
+  /** meeting_processed / meeting_failed; null when the meeting was deleted or is private. */
+  meeting_id: string | null;
+  meeting_title: string | null;
 };
 
 export type ActivityFilters = {
