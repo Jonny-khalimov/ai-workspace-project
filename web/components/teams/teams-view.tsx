@@ -50,7 +50,7 @@ import {
 } from "@/lib/teams";
 import { useWorkspace } from "@/lib/workspace";
 
-const TEAM_ERRORS = ["general_team_protected", "last_team", "team_has_documents", "last_admin", "duplicate", "not_admin", "forbidden"];
+const TEAM_ERRORS = ["general_team_protected", "last_team", "team_has_documents", "team_has_meetings", "last_admin", "duplicate", "not_admin", "forbidden"];
 
 type Data = { teams: TeamItem[]; members: Member[]; keys: WorkerKey[] };
 

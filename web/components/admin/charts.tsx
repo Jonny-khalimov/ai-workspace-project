@@ -382,15 +382,14 @@ export function QuotaGauges({ data, loading }: { data: Quota | null; loading: bo
                 <div className="h-2 rounded-full" style={{ width: `${Math.min(100, ratio * 100)}%`, background: color }} />
               </div>
               <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-                {q.requests_per_day || q.tokens_per_day ? (
-                  <>
-                    {q.requests_per_day ? t("admin.charts.requests", { used: fmtNumber(q.requests, locale), limit: fmtNumber(q.requests_per_day, locale) }) : null}
-                    {q.requests_per_day && q.tokens_per_day ? " · " : null}
-                    {q.tokens_per_day ? t("admin.charts.tokens", { used: fmtNumber(q.tokens, locale), limit: fmtNumber(q.tokens_per_day, locale) }) : null}
-                  </>
-                ) : (
-                  t("admin.charts.noLimit")
-                )}
+                {[
+                  q.requests_per_day && t("admin.charts.requests", { used: fmtNumber(q.requests, locale), limit: fmtNumber(q.requests_per_day, locale) }),
+                  q.tokens_per_day && t("admin.charts.tokens", { used: fmtNumber(q.tokens, locale), limit: fmtNumber(q.tokens_per_day, locale) }),
+                  q.audio_seconds_per_day &&
+                    t("admin.charts.audioMinutes", { used: fmtNumber(Math.round(q.audio_seconds / 60), locale), limit: fmtNumber(Math.round(q.audio_seconds_per_day / 60), locale) }),
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || t("admin.charts.noLimit")}
                 {" · "}
                 {t("admin.charts.resetDay", { day: q.day })}
               </p>

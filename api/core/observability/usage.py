@@ -51,6 +51,7 @@ class UsageRecord:
     tokens_out: int = 0
     latency_ms: int = 0
     estimated_cost_usd: float = 0.0
+    audio_seconds: float = 0.0  # speech-to-text only
     request_id: str | None = None
     org_id: UUID | None = None
     team_id: UUID | None = None
@@ -285,7 +286,8 @@ class UsageRecorder:
 INSERT_LLM_CALL = """
 insert into public.llm_calls (
   created_at, request_id, org_id, team_id, user_id, task, provider, model, status, fallback_used, attempt,
-  tokens_in, tokens_out, latency_ms, estimated_cost_usd, conversation_id, message_id, document_id, metadata
+  tokens_in, tokens_out, latency_ms, estimated_cost_usd, audio_seconds, conversation_id, message_id, document_id,
+  metadata
 ) values (
   %(created_at)s, %(request_id)s,
   (select o.id from public.organizations o
@@ -293,7 +295,7 @@ insert into public.llm_calls (
   (select t.id from public.teams t where t.id = %(team_id)s::uuid),
   (select p.id from public.profiles p where p.id = %(user_id)s::uuid),
   %(task)s, %(provider)s, %(model)s, %(status)s, %(fallback_used)s, %(attempt)s,
-  %(tokens_in)s, %(tokens_out)s, %(latency_ms)s, %(estimated_cost_usd)s,
+  %(tokens_in)s, %(tokens_out)s, %(latency_ms)s, %(estimated_cost_usd)s, %(audio_seconds)s,
   (select c.id from public.conversations c where c.id = %(conversation_id)s::uuid),
   %(message_id)s,
   (select d.id from public.documents d where d.id = %(document_id)s::uuid),

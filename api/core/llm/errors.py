@@ -66,7 +66,12 @@ class AuthError(PermanentError):
 
 
 class AllModelsFailedError(LLMError):
-    """Every model in a task chain failed or was skipped."""
+    """Every model in a task chain failed or was skipped.
+
+    `retry_after_s` is set (speech-to-text) when the only problem is a free-tier limit: the same
+    call will work after that many seconds, so a background job can pause instead of failing."""
+
+    retry_after_s: float | None = None
 
     def __init__(self, task: str, reasons: list[str]) -> None:
         detail = "; ".join(reasons) or "chain is empty"

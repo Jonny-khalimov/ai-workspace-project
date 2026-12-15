@@ -50,12 +50,20 @@ from core.llm.errors import (
     TransientError,
 )
 from core.llm.limits import Clock, ModelState, RateLimiter, TokenBudget
-from core.llm.pricing import estimate_cost_usd
-from core.llm.quota import InMemoryQuota, PgQuota, QuotaStore, quota_day
-from core.llm.providers.fake import FAKE, FAKE_CHAT_MODEL, FAKE_EMBEDDING_MODEL, FAKE_GUARD_MODEL, FakeProvider
+from core.llm.pricing import MIN_BILLED_AUDIO_S, estimate_audio_cost_usd, estimate_cost_usd
+from core.llm.quota import InMemoryQuota, PgQuota, QuotaStore, quota_day, seconds_until_reset
+from core.llm.providers.fake import (
+    FAKE,
+    FAKE_CHAT_MODEL,
+    FAKE_EMBEDDING_MODEL,
+    FAKE_GUARD_MODEL,
+    FAKE_STT_MODEL,
+    FakeProvider,
+)
 from core.llm.providers.gemini import GeminiProvider
 from core.llm.providers.openai_compatible import OpenAICompatibleProvider
 from core.llm.types import (
+    AudioInput,
     ChatMessage,
     ClassifyResult,
     Completion,
@@ -64,10 +72,12 @@ from core.llm.types import (
     JSONResult,
     LLMResponse,
     StreamChunk,
+    SttCompletion,
     Task,
     ToolCompletion,
     ToolResponse,
     ToolSpec,
+    TranscriptionResponse,
 )
 from core.db import DbPool
 from core.observability.prometheus import observe_llm_call
@@ -84,6 +94,9 @@ from core.observability.usage import (
 from core.tokens import estimate_tokens
 
 logger = logging.getLogger("core.llm")
+
+# Gemini counts 32 tokens per second of audio (docs, checked 2026-12-15).
+AUDIO_TOKENS_PER_S = 32
 
 type Sleep = Callable[[float], Awaitable[None]]
 
@@ -115,8 +128,10 @@ class Needs:
     tokens: int = 0  # prompt + max output: must fit the context window
     prompt_tokens: int = 0  # booked against the per-minute token budget before the call
     vision: bool = False
+    audio: bool = False  # a chat model must listen to the attached recording
     json: bool = False
     tools: bool = False
+    stt_seconds: int = 0  # speech-to-text: seconds booked against the hourly and daily audio limits
 
 
 class LocalLimitError(LLMError):
@@ -209,12 +224,16 @@ class LLMGateway:
 
         # Step 11: the prompt-injection guard (a classifier) runs on Groq when its key is set.
         guard = {GROQ: settings.groq_guard_model} if GROQ in providers and settings.groq_guard_model else {}
+        # Feature 3: Whisper also runs on Groq. Without the key, meetings can't be transcribed.
+        stt = {GROQ: settings.groq_stt_model} if GROQ in providers else {}
+        if not stt:
+            logger.warning("llm_stt_disabled (needs GROQ_API_KEY): meetings can't be transcribed")
         if settings.groq_guard_model and not guard:
             logger.warning("llm_guard_disabled (needs GROQ_API_KEY): documents will stay 'scan pending'")
 
         return cls(
             providers=providers,
-            chains=build_chains(models, guard),
+            chains=build_chains(models, guard, stt),
             embedding=embedding,
             embedding_dim=settings.embedding_dim,
             policy=GatewayPolicy(
@@ -231,10 +250,10 @@ class LLMGateway:
     def fake(cls, *, embedding_dim: int = 768, tracer: Tracer | None = None) -> "LLMGateway":
         """LLM_MODE=fake (Step 14): every task, the guard and embeddings use the offline
         FakeProvider. Same gateway code path (chains, limits, usage rows, tracing) as real mode."""
-        chat, guard, embedding = (ModelRef(FAKE, m, get_spec(m)) for m in (FAKE_CHAT_MODEL, FAKE_GUARD_MODEL,
-                                                                          FAKE_EMBEDDING_MODEL))
+        chat, guard, stt, embedding = (ModelRef(FAKE, m, get_spec(m)) for m in (
+            FAKE_CHAT_MODEL, FAKE_GUARD_MODEL, FAKE_STT_MODEL, FAKE_EMBEDDING_MODEL))
         chains: dict[Task, list[ModelRef]] = {task: [chat] for task in TASKS}
-        chains["guard"] = [guard]
+        chains["guard"], chains["stt"] = [guard], [stt]
         logger.warning("llm_fake_mode every LLM call is answered by the offline FakeProvider (not for production)")
         return cls(
             providers={FAKE: FakeProvider()},
@@ -293,15 +312,23 @@ class LLMGateway:
         task: Task = "json",
         temperature: float | None = None,
         max_tokens: int | None = None,
+        timeout_s: float | None = None,
+        max_wait_s: float | None = None,
     ) -> JSONResult[T]:
-        """Return a validated `schema` instance. On invalid output, retry ONCE with the error, then raise."""
+        """Return a validated `schema` instance. On invalid output, retry ONCE with the error, then raise.
+
+        Background jobs may pass a longer `timeout_s` per call and `max_wait_s` (how long to wait
+        for our per-minute limits); a user's request keeps the fast defaults."""
         schema_json = json.dumps(schema.model_json_schema(), ensure_ascii=False)
         instruction = ChatMessage(
             role="system",
             content=f"Respond with ONLY a JSON object (no markdown) that matches this JSON Schema:\n{schema_json}",
         )
         attempt_messages: list[ChatMessage] = [instruction, *messages]
-        deadline = self._clock() + self.policy.request_deadline_s  # shared by the repair attempt
+        # The deadline is shared by the repair attempt.
+        deadline = self._clock() + self.policy.request_deadline_s
+        if timeout_s is not None or max_wait_s is not None:
+            deadline = self._clock() + 2 * ((timeout_s or self.policy.timeout_s) + (max_wait_s or 0.0))
 
         for attempt in (1, 2):
             msgs = list(attempt_messages)
@@ -311,7 +338,8 @@ class LLMGateway:
                     ref.model, msgs, schema, temperature=temperature, max_tokens=max_tokens
                 )
 
-            response = await self._complete(msgs, task, "json", call, max_tokens, json_mode=True, deadline=deadline)
+            response = await self._complete(msgs, task, "json", call, max_tokens, json_mode=True, deadline=deadline,
+                                            timeout_s=timeout_s, max_wait_s=max_wait_s)
             try:
                 data = schema.model_validate_json(_strip_code_fence(response.text))
                 return JSONResult[schema](data=data, response=response)  # type: ignore[valid-type]
@@ -387,6 +415,54 @@ class LLMGateway:
             score=min(1.0, max(0.0, score)), provider=response.provider, model=response.model,
             latency_ms=response.latency_ms,
         )
+
+    async def transcribe(
+        self,
+        audio: AudioInput,
+        *,
+        language: str | None = None,
+        timeout_s: float = 120.0,
+        max_wait_s: float | None = None,
+    ) -> TranscriptionResponse:
+        """Speech to text (Feature 3): segments with timestamps, from the "stt" chain (Whisper).
+
+        Besides requests, the free tier limits SECONDS OF AUDIO per hour and per day. If every
+        model is at such a limit, AllModelsFailedError.retry_after_s says when to try again, so the
+        meeting job pauses and continues later instead of failing.
+        """
+        if not self.chains.get("stt"):
+            raise AllModelsFailedError("stt", ["no speech-to-text model is configured (needs GROQ_API_KEY)"])
+        results: list[SttCompletion] = []
+
+        async def call(ref: ModelRef) -> Completion:
+            result = await self.providers[ref.provider].transcribe(ref.model, audio, language=language)
+            result.audio_seconds = audio.duration_s
+            results.append(result)
+            return result
+
+        needs = Needs(stt_seconds=math.ceil(max(audio.duration_s, MIN_BILLED_AUDIO_S)))
+        try:
+            response = await self._complete(
+                [], "stt", "transcribe", call, None, json_mode=False, needs=needs, timeout_s=timeout_s,
+                max_wait_s=max_wait_s, deadline=self._clock() + 2 * timeout_s + (max_wait_s or 0.0),
+            )
+        except AllModelsFailedError as err:
+            waits = [self._stt_wait(ref, needs) for ref in self.chains["stt"]]
+            blocked = [w for w in waits if w]
+            # A model that is free again and still failed has a real problem: no "just wait" advice.
+            err.retry_after_s = min(blocked) if blocked and all(w != 0.0 for w in waits) else None
+            raise
+        result = results[-1]
+        return TranscriptionResponse(**response.model_dump(), segments=result.segments, language=result.language)
+
+    def _stt_wait(self, ref: ModelRef, needs: Needs) -> float | None:
+        """Seconds until `ref` may take this audio: 0 = now, None = never (file too long)."""
+        state, now = self._state(ref), self._clock()
+        hour = state.audio_budget.wait_for(needs.stt_seconds)
+        if hour is None:
+            return None
+        day = seconds_until_reset(ref.provider) if "daily" in (self._skip_reason(ref, needs) or "") else 0.0
+        return max(hour, day, state.cooldown_until - now, state.circuit_open_until - now, 0.0)
 
     async def stream(
         self,
@@ -590,11 +666,15 @@ class LLMGateway:
                     "requests_today": usage.requests,
                     "tokens_today": usage.tokens,
                     "tokens_this_minute": state.token_budget.used(),
+                    "audio_seconds_today": round(usage.audio_seconds, 1),
+                    "audio_seconds_this_hour": state.audio_budget.used(),
                     "limits": {
                         "rpm": ref.spec.rpm,
                         "tokens_per_minute": ref.spec.tokens_per_minute,
                         "requests_per_day": ref.spec.requests_per_day,
                         "tokens_per_day": ref.spec.tokens_per_day,
+                        "audio_seconds_per_hour": ref.spec.audio_seconds_per_hour,
+                        "audio_seconds_per_day": ref.spec.audio_seconds_per_day,
                     },
                     "successes_total": state.successes_total,
                     "errors_total": state.errors_total,
@@ -626,9 +706,11 @@ class LLMGateway:
         tools: bool = False,
         extra_prompt_chars: int = 0,
         max_wait_s: float | None = None,
+        timeout_s: float | None = None,
+        needs: Needs | None = None,
     ) -> LLMResponse:
-        needs = self._needs(messages, task, max_tokens, json_mode=json_mode, tools=tools,
-                            extra_prompt_chars=extra_prompt_chars)
+        needs = needs or self._needs(messages, task, max_tokens, json_mode=json_mode, tools=tools,
+                                     extra_prompt_chars=extra_prompt_chars)
         trace = CallTrace(task=task, operation=operation, input_chars=_messages_chars(messages))
         span = self.tracer.start(trace)
         started = self._clock()
@@ -637,11 +719,13 @@ class LLMGateway:
             if max_wait_s is not None:  # a background job may wait for the next minute's budget
                 deadline = max(deadline, started + max_wait_s + self.policy.timeout_s)
         try:
-            completion, ref = await self._run_chain(task, needs, call, trace, deadline, max_wait_s=max_wait_s)
+            completion, ref = await self._run_chain(task, needs, call, trace, deadline, timeout_s=timeout_s,
+                                                    max_wait_s=max_wait_s)
         except LLMError as err:
             self._finish(trace, span, started, error=err)
             raise
-        self._record_tokens(ref, completion.tokens_in + completion.tokens_out, booked=needs.prompt_tokens)
+        self._record_tokens(ref, completion.tokens_in + completion.tokens_out, booked=needs.prompt_tokens,
+                            audio_seconds=float(needs.stt_seconds))
         response = self._make_response(completion, ref, task, started)
         self._finish(trace, span, started, response=response)
         return response
@@ -661,10 +745,12 @@ class LLMGateway:
             len(json.dumps(c.arguments, ensure_ascii=False)) for m in messages for c in m.tool_calls
         )
         prompt_tokens = sum(estimate_tokens(m.content) for m in messages) + (chars // 3)
+        prompt_tokens += math.ceil(sum(a.duration_s for m in messages for a in m.audio) * AUDIO_TOKENS_PER_S)
         return Needs(
             tokens=prompt_tokens + (max_tokens or 0),
             prompt_tokens=prompt_tokens,
             vision=task == "vision" or any(m.images for m in messages),
+            audio=any(m.audio for m in messages),
             json=json_mode,
             tools=tools,
         )
@@ -674,6 +760,7 @@ class LLMGateway:
             self._states[ref.key] = ModelState(
                 limiter=RateLimiter(ref.spec.rpm, self._clock),
                 token_budget=TokenBudget(ref.spec.tokens_per_minute, self._clock),
+                audio_budget=TokenBudget(ref.spec.audio_seconds_per_hour, self._clock, window_s=3600.0),
             )
         return self._states[ref.key]
 
@@ -682,6 +769,8 @@ class LLMGateway:
         spec, state, now = ref.spec, self._state(ref), self._clock()
         if needs.vision and not spec.supports_vision:
             return "no vision support"
+        if needs.audio and not spec.supports_audio:
+            return "no audio support"
         if needs.json and not spec.supports_json:
             return "no JSON support"
         if needs.tools and not spec.supports_tools:
@@ -700,6 +789,9 @@ class LLMGateway:
             return f"daily request cap ({usage.requests}/{spec.requests_per_day})"
         if spec.tokens_per_day and usage.tokens + needs.tokens >= spec.tokens_per_day * ratio:
             return f"daily token cap ({usage.tokens}/{spec.tokens_per_day})"
+        if spec.audio_seconds_per_day and usage.audio_seconds + needs.stt_seconds > spec.audio_seconds_per_day:
+            # No 95% margin: one long piece is already 8% of the day, and Groq answers 429 anyway.
+            return f"daily audio cap ({usage.audio_seconds:.0f}/{spec.audio_seconds_per_day} s)"
         return None
 
     async def _run_chain[R](
@@ -732,6 +824,7 @@ class LLMGateway:
                 result = await self._call_model(
                     ref, partial(call, ref), trace,
                     deadline=deadline, timeout_s=timeout_s, tokens=needs.prompt_tokens, max_wait_s=max_wait_s,
+                    audio_seconds=needs.stt_seconds,
                 )
             except (ProviderError, LocalLimitError, NotSupported) as err:
                 if isinstance(err, AuthError):
@@ -754,6 +847,7 @@ class LLMGateway:
         timeout_s: float | None = None,
         tokens: int = 0,
         max_wait_s: float | None = None,
+        audio_seconds: int = 0,
     ) -> R:
         """Call one model with a timeout and at most one short retry.
 
@@ -779,7 +873,10 @@ class LLMGateway:
             rpm_wait = state.limiter.reserve(max_wait)
             if rpm_wait is None:
                 raise LocalLimitError(f"{ref.key} local rate limit (rpm={ref.spec.rpm}) busy")
-            wait = max(tpm_wait, rpm_wait)
+            audio_wait = state.audio_budget.reserve(audio_seconds, max_wait)
+            if audio_wait is None:
+                raise LocalLimitError(f"{ref.key} hourly audio limit ({ref.spec.audio_seconds_per_hour} s) reached")
+            wait = max(tpm_wait, rpm_wait, audio_wait)
             if wait > 0:
                 await self._sleep(wait)
             attempt_s = min(per_call_s, remaining())
@@ -852,9 +949,10 @@ class LLMGateway:
                 state.circuit_open_until = self._clock() + self.policy.circuit_open_s
                 state.consecutive_failures = 0
 
-    def _record_tokens(self, ref: ModelRef, tokens: int, booked: int = 0) -> None:
+    def _record_tokens(self, ref: ModelRef, tokens: int, booked: int = 0, audio_seconds: float = 0.0) -> None:
         """Add real usage to today's counter; book any tokens above the estimate in the TPM window."""
-        self.quota.add(ref.provider, ref.model, self._today(ref.provider), tokens=tokens)
+        self.quota.add(ref.provider, ref.model, self._today(ref.provider), tokens=tokens,
+                       audio_seconds=audio_seconds)
         self._state(ref).token_budget.add(tokens - booked)
 
     def _make_response(self, completion: Completion, ref: ModelRef, task: str, started: float) -> LLMResponse:
@@ -866,7 +964,9 @@ class LLMGateway:
             tokens_in=completion.tokens_in,
             tokens_out=completion.tokens_out,
             latency_ms=int((self._clock() - started) * 1000),
-            estimated_cost_usd=estimate_cost_usd(ref.model, completion.tokens_in, completion.tokens_out),
+            estimated_cost_usd=estimate_cost_usd(ref.model, completion.tokens_in, completion.tokens_out)
+            + estimate_audio_cost_usd(ref.model, completion.audio_seconds),
+            audio_seconds=completion.audio_seconds,
             fallback_used=bool(chain) and ref.key != chain[0].key,
         )
 
@@ -880,6 +980,7 @@ class LLMGateway:
         tokens_in: int = 0,
         tokens_out: int = 0,
         cost: float = 0.0,
+        audio_seconds: float = 0.0,
         error: BaseException | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> None:
@@ -901,6 +1002,7 @@ class LLMGateway:
             tokens_out=tokens_out,
             latency_ms=max(0, int((self._clock() - started) * 1000)),
             estimated_cost_usd=cost,
+            audio_seconds=audio_seconds,
             request_id=get_request_id(),
             metadata={**(metadata or {}), **({"error": type(error).__name__} if error else {})},
             **(context.ids() if context else {}),
@@ -937,6 +1039,7 @@ class LLMGateway:
             self._record_attempt(
                 trace, response, "ok", fallback=response.fallback_used, tokens_in=response.tokens_in,
                 tokens_out=response.tokens_out, cost=response.estimated_cost_usd,
+                audio_seconds=response.audio_seconds,
             )
         logger.log(
             logging.INFO if trace.ok else logging.WARNING,

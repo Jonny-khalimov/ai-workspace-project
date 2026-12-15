@@ -31,6 +31,7 @@ from core.llm.gateway import LLMGateway
 from core.retrieval.cache import LRUCache
 from core.retrieval.embedding import to_pgvector
 from core.retrieval.fusion import Candidate, diversify, fuse
+from core.retrieval.meeting import MeetingRef
 from core.retrieval.query import (
     HistoryMessage,
     QueryRefs,
@@ -135,6 +136,7 @@ class SearchResult(BaseModel):
     scores: SearchScores
     injection_flagged: bool = False  # Step 11: shown with a ⚠️ and wrapped with a warning in prompts
     injection_scanned: bool = True
+    meeting: MeetingRef | None = None
 
 
 class SearchModels(BaseModel):
@@ -186,7 +188,8 @@ _COLUMNS = """
     c.id, c.document_id, d.title, c.heading_path, c.chunk_index, c.chunk_type, c.content,
     c.page_start, c.page_end, c.content_morphs,
     coalesce((c.metadata->>'injection_flagged')::boolean, false) as injection_flagged,
-    coalesce(c.metadata->>'injection_scan', 'pending') = 'done' as injection_scanned
+    coalesce(c.metadata->>'injection_scan', 'pending') = 'done' as injection_scanned,
+    case when c.metadata ? 'meeting_id' then c.metadata end as meeting
 """
 
 
@@ -327,6 +330,7 @@ def _result(c: Candidate, terms: Sequence[str]) -> SearchResult:
         matched_terms=matched_terms(terms, c),
         injection_flagged=c.injection_flagged,
         injection_scanned=c.injection_scanned,
+        meeting=c.meeting,
         scores=SearchScores(
             keyword_rank=c.keyword_rank,
             keyword_score=c.keyword_score,

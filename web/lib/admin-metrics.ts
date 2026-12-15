@@ -67,6 +67,8 @@ export type QuotaRow = {
   requests_per_day: number | null;
   tokens: number;
   tokens_per_day: number | null;
+  audio_seconds: number; // Feature 3: speech-to-text models are limited in seconds of audio
+  audio_seconds_per_day: number | null;
   ratio: number | null;
 };
 export type Quota = { models: QuotaRow[]; cap_ratio: number; warning_ratio: number };

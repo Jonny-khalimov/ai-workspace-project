@@ -187,6 +187,7 @@ def source_from_result(n: int, r: SearchResult) -> PromptSource:
         content=r.content,
         flagged=r.injection_flagged,
         unscanned=not r.injection_scanned,
+        meeting=r.meeting,
     )
 
 

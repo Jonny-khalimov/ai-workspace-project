@@ -49,7 +49,7 @@ hang in "Processing". Instance-based billing keeps the CPU for the instance's wh
    supabase db push
    ```
    Never edit the cloud schema by hand: every change is a new file in `supabase/migrations/`.
-3. Verify (read-only): the `documents` bucket exists and is **private**; RLS is on for every
+3. Verify (read-only): the `documents` and `meetings` buckets exist and are **private**; RLS is on for every
    public table; the functions and triggers exist (queries in section 5).
 4. **Auth settings** (Dashboard → Authentication):
    - Email → "Confirm email" **ON** (locally off). Required for employee sign-up: the employee
@@ -393,7 +393,7 @@ Database, read-only (`supabase db` or the SQL editor):
 ```sql
 select relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
  where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity;   -- expect no rows
-select id, public from storage.buckets;                                       -- documents | false
+select id, public from storage.buckets;                                       -- documents | false, meetings | false
 ```
 
 Smoke test by hand: register a test company → add a member (the key arrives by email) → sign up as the employee through the invite link in a private
@@ -416,6 +416,10 @@ the test company (Teams → Danger zone) so production starts clean.
   - Artifact Registry: the first 0.5 GB per month is free; two images (~0.6 GB) may cost a few cents.
   - Vercel Hobby and Supabase Free: $0.
   - Guards: `--max-instances=1` and the budget alert in Billing.
+- **Meetings**: recordings are uploaded from the browser straight to Supabase Storage (signed upload
+  URL), because Cloud Run refuses request bodies above 32 MB. Jobs are kept in the database: if the
+  instance stops in the middle (scale to zero, new revision), the next instance continues with the
+  first unfinished piece. With `--min-instances=0` that is when the next request wakes the service.
 - **Known limits**: cold start after idle (see the measured time in the deploy report); 2 auth
   emails/hour with the built-in Supabase mailer, and only to team members (custom SMTP: see 2.6); Gemini/Groq free-tier daily quotas (the admin
   dashboard warns at 90 %); one instance = one parser at a time; Supabase Free: 500 MB database,

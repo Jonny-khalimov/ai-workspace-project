@@ -45,6 +45,7 @@ from core.email import EmailError
 from core.llm.errors import LLMError
 from core.llm.types import ChatMessage, ToolCall
 from core.rag.prompt import PromptSource
+from core.retrieval.meeting import MeetingRef
 from core.security.canary import leaked
 from core.security.events import record_security_event
 
@@ -67,6 +68,9 @@ class AgentState(TypedDict, total=False):
     status: AgentStatus
     canary: str  # Step 11: the random marker in this run's system prompt
     risk: dict[str, list[str]]  # Step 11: flagged / unscanned chunks this run has read
+    # Feature 3: a button made the tool call, not the model (minutes by email). The run starts at
+    # "tools", needs the same approval, and never calls the model.
+    prepared: bool
 
 
 # ---- (de)serialization helpers ------------------------------------------------------------
@@ -81,6 +85,7 @@ def source_to_dict(s: PromptSource) -> dict[str, Any]:
         "n": s.n, "chunk_id": str(s.chunk_id), "document_id": str(s.document_id), "document_title": s.document_title,
         "heading_path": list(s.heading_path), "page_start": s.page_start, "page_end": s.page_end,
         "content": s.content[:2000], "shortened": s.shortened, "flagged": s.flagged, "unscanned": s.unscanned,
+        "meeting": s.meeting.model_dump(mode="json") if s.meeting else None,
     }
 
 
@@ -90,6 +95,7 @@ def source_from_dict(d: dict[str, Any]) -> PromptSource:
         document_title=d["document_title"], heading_path=d["heading_path"], page_start=d["page_start"],
         page_end=d["page_end"], content=d["content"], shortened=d.get("shortened", False),
         flagged=d.get("flagged", False), unscanned=d.get("unscanned", False),
+        meeting=MeetingRef.model_validate(d["meeting"]) if d.get("meeting") else None,
     )
 
 
@@ -299,6 +305,9 @@ def build_graph(ctx: ToolContext, checkpointer: BaseCheckpointSaver[Any] | None)
             ctx.emit("tool_result", {"step_id": call.id, "tool": call.name, "summary": output.summary,
                                      "artifact": output.artifact})
             tool_message(call, output.content)
+        if state.get("prepared"):  # the action was refused (e.g. recipient not allowed): say why
+            return result(final=next((s["error"] for s in reversed(steps) if s.get("error")), "") or
+                          friendly(ctx, "작업을 만들 수 없습니다.", "The action could not be created."), status="failed")
         return result()
 
     # -- approve: pause for the human, then execute exactly once
@@ -378,9 +387,19 @@ def build_graph(ctx: ToolContext, checkpointer: BaseCheckpointSaver[Any] | None)
                              "'위 카드의 [.ics 다운로드] 버튼으로 캘린더에 추가할 수 있습니다'라고 안내하세요.")
         else:
             tool_message(f"실행하지 못했습니다: {error}")
-        return {"messages": messages, "steps": steps, "artifacts": artifacts, "pending_action": None}
+        update: dict[str, Any] = {"messages": messages, "steps": steps, "artifacts": artifacts, "pending_action": None}
+        if state.get("prepared"):
+            is_email = pending["type"] == "send_email"
+            update["status"] = "complete" if error is None else "failed"
+            update["final"] = error or (
+                friendly(ctx, "메일을 보냈습니다.", "The email was sent.") if is_email else
+                friendly(ctx, "일정 파일을 만들었습니다.", "The calendar file is ready."))
+        return update
 
     # -- routing
+    def after_start(state: AgentState) -> str:
+        return "tools" if state.get("prepared") else "model"
+
     def after_model(state: AgentState) -> str:
         return END if state.get("final") else "tools"
 
@@ -398,7 +417,7 @@ def build_graph(ctx: ToolContext, checkpointer: BaseCheckpointSaver[Any] | None)
     graph.add_node("model", model_node)
     graph.add_node("tools", tools_node)
     graph.add_node("approve", approve_node)
-    graph.add_edge(START, "model")
+    graph.add_conditional_edges(START, after_start, ["model", "tools"])
     graph.add_conditional_edges("model", after_model, ["tools", END])
     graph.add_conditional_edges("tools", after_tools, ["approve", "model", END])
     graph.add_conditional_edges("approve", after_approve, ["tools", "model", END])

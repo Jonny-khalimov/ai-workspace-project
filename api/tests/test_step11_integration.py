@@ -41,7 +41,8 @@ SignUp = Callable[..., SignedUpUser]
 Db = psycopg.Connection[DictRow]
 
 # Tables with RLS on and deliberately NO policy: nobody but the backend role may touch them.
-DENY_ALL_TABLES = {"rate_limits", "llm_quota_usage", "translation_snippets"}  # backend-only (service role)
+DENY_ALL_TABLES = {"rate_limits", "llm_quota_usage", "translation_snippets",  # backend-only (service role)
+                   "meeting_jobs", "meeting_audio_chunks"}
 # Endpoints that work without logging in: the sign-up form (company name of an invite link, pre-check)
 # and the reports "sign-up / login failed".
 PUBLIC_ROUTES = {("GET", "/health"), ("GET", "/ready"), ("POST", "/worker-keys/check"),
@@ -397,7 +398,7 @@ def test_retention_deletes_only_old_conversations(client: TestClient, sign_up: S
         app.dependency_overrides.pop(get_settings, None)
     assert res.status_code == 200 and res.json() == {
         "deleted_conversations": 1, "days": 365, "deleted_llm_calls": 0, "llm_calls_days": 90,
-        "deleted_activity": 0, "activity_days": 90,
+        "deleted_activity": 0, "activity_days": 90, "deleted_recordings": 0,
     }
     titles = [r["title"] for r in admin_db.execute(
         "select title from public.conversations where user_id = %s", (admin.user_id,)).fetchall()]

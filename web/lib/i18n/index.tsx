@@ -28,6 +28,7 @@ type Leaves<T, P extends string = ""> = {
 }[keyof T & string];
 export type MessageKey = Leaves<Dict>;
 export type Params = Record<string, string | number>;
+export type Translate = (key: MessageKey, params?: Params) => string;
 
 const DICTS: Record<Locale, Dict> = { ko, en };
 const STORAGE_KEY = "locale";
@@ -75,7 +76,7 @@ function writeLocale(locale: Locale) {
 type I18n = {
   locale: Locale;
   setLocale: (locale: Locale) => void;
-  t: (key: MessageKey, params?: Params) => string;
+  t: Translate;
 };
 
 const I18nContext = createContext<I18n | null>(null);

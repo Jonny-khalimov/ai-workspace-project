@@ -49,17 +49,20 @@ class TokenBudget:
     call would go over `tpm`, the caller must wait until enough old tokens have
     left the window. Example (TPM 30,000): 25K tokens sent 20s ago, a new 10K batch
     must wait 40s, until those 25K are more than a minute old.
+
+    The same window also counts audio seconds per HOUR for speech-to-text (`window_s=3600`).
     """
 
     WINDOW_S = 60.0
 
-    def __init__(self, tpm: int | None, clock: Clock) -> None:
+    def __init__(self, tpm: int | None, clock: Clock, window_s: float = WINDOW_S) -> None:
         self.tpm = tpm
+        self.window_s = window_s
         self._clock = clock
         self._entries: deque[tuple[float, int]] = deque()  # (time, tokens), oldest first
 
     def used(self) -> int:
-        """Tokens booked in the current 60-second window."""
+        """Tokens booked in the current window."""
         self._expire(self._clock())
         return sum(tokens for _, tokens in self._entries)
 
@@ -69,6 +72,16 @@ class TokenBudget:
         Returns None (nothing booked) if the wait would exceed `max_wait_s`, or if
         `tokens` alone is bigger than the whole per-minute budget.
         """
+        wait = self.wait_for(tokens)
+        if wait is None or wait > max_wait_s:
+            return None
+        if self.tpm and tokens > 0:
+            self._entries.append((self._clock() + wait, tokens))  # counted from when the call will start
+        return wait
+
+    def wait_for(self, tokens: int) -> float | None:
+        """How long a call with `tokens` would have to wait now (nothing is booked).
+        None = never: it is bigger than the whole budget."""
         if not self.tpm or tokens <= 0:
             return 0.0
         if tokens > self.tpm:
@@ -82,14 +95,10 @@ class TokenBudget:
             if used + tokens <= self.tpm:
                 break
             used -= booked
-            start = booked_at + self.WINDOW_S
+            start = booked_at + self.window_s
         if self._entries:  # keep bookings in time order (a fair queue)
             start = max(start, self._entries[-1][0])
-        wait = max(0.0, start - now)
-        if wait > max_wait_s:
-            return None
-        self._entries.append((start, tokens))  # counted from when the call will actually start
-        return wait
+        return max(0.0, start - now)
 
     def add(self, tokens: int) -> None:
         """Record extra tokens learned after a call (real usage above the estimate)."""
@@ -98,7 +107,7 @@ class TokenBudget:
             self._entries.append((max(self._clock(), last), tokens))
 
     def _expire(self, now: float) -> None:
-        while self._entries and self._entries[0][0] <= now - self.WINDOW_S:
+        while self._entries and self._entries[0][0] <= now - self.window_s:
             self._entries.popleft()
 
 
@@ -107,12 +116,14 @@ class DailyUsage:
     day: date
     requests: int = 0
     tokens: int = 0
+    audio_seconds: float = 0.0
 
 
 @dataclass
 class ModelState:
     limiter: RateLimiter
     token_budget: TokenBudget = field(default_factory=lambda: TokenBudget(None, lambda: 0.0))
+    audio_budget: TokenBudget = field(default_factory=lambda: TokenBudget(None, lambda: 0.0, 3600.0))
     cooldown_until: float = 0.0  # set after a 429
     circuit_open_until: float = 0.0  # set after repeated 5xx / timeouts
     consecutive_failures: int = 0

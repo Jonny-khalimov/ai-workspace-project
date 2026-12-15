@@ -39,7 +39,8 @@ const csp = [
   "style-src 'self' 'unsafe-inline'", // Tailwind / Base UI inline styles
   "img-src 'self' data: blob:",
   "font-src 'self'", // next/font serves the fonts from our own origin
-  // fetch / SSE: our API and Supabase (auth). Dev: the hot-reload websocket.
+  `media-src 'self' blob: ${origin(SUPABASE_URL)}`, // meeting audio: a signed Storage URL, or a fresh recording (blob:)
+  // fetch / SSE: our API and Supabase (auth, direct upload of recordings). Dev: the hot-reload websocket.
   `connect-src 'self' ${origin(API_URL)} ${origin(SUPABASE_URL)}${isDev ? " ws: wss:" : ""}`,
   `frame-src ${origin(SUPABASE_URL)}`, // the PDF preview is a signed Storage URL in an <iframe>
   "object-src 'none'",
@@ -49,13 +50,19 @@ const csp = [
   ...(isProduction ? ["upgrade-insecure-requests"] : []),
 ].join("; ");
 
+/** The only page that may use the microphone (the meeting recorder). */
+const RECORDER_PAGE = "/workspace/meetings/new";
+const permissions = (microphone: string) => ({
+  key: "Permissions-Policy",
+  value: `camera=(), geolocation=(), microphone=${microphone}`,
+});
+
 const securityHeaders = [
   { key: "Content-Security-Policy", value: csp },
   { key: "X-Content-Type-Options", value: "nosniff" }, // never guess a file's type
   { key: "X-Frame-Options", value: "DENY" }, // old browsers: same as frame-ancestors 'none'
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" }, // other sites see only our origin
-  // Camera and location off; the microphone stays allowed for our own pages (meeting recorder, Step 12+).
-  { key: "Permissions-Policy", value: "camera=(), geolocation=(), microphone=(self)" },
+  permissions("()"), // camera, location and microphone off
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
   // HTTPS-only for two years, production only (on http://localhost it would break local dev).
   ...(isProduction ? [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }] : []),
@@ -78,7 +85,12 @@ const nextConfig: NextConfig = {
     },
   },
   async headers() {
-    return [{ source: "/(.*)", headers: securityHeaders }];
+    return [
+      { source: "/(.*)", headers: securityHeaders },
+      // Two rules match this page: for the same header the LAST one wins. The policy belongs to the
+      // loaded HTML document, so links to this page must do a full page load (see MeetingsView).
+      { source: RECORDER_PAGE, headers: [permissions("(self)")] },
+    ];
   },
 };
 

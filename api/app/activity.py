@@ -1,4 +1,5 @@
-"""Activity notifications: what an organization's admins see under the bell.
+"""Activity notifications: what people see under the bell. Admins: their organization's sign-ups,
+logins and keys. Everyone: their own meetings (processed / failed), written by apps/meetings/worker.py.
 
 Who writes which event (see also the migration 20261217120000_invite_links_activity.sql):
 
@@ -18,9 +19,9 @@ endpoints always answer 204, and the lookup runs AFTER the answer is sent (no ti
 
 POST /activity/login-failed   public, rate-limited per IP
 POST /activity/logout         any logged-in user
-GET  /activity                admin: events with filters
-GET  /activity/unread         admin: number for the bell
-POST /activity/read           admin: mark all as read
+GET  /activity                events with filters (admin: the organization's; everyone: their own meetings')
+GET  /activity/unread         number for the bell
+POST /activity/read           mark all as read
 GET/PATCH /activity/settings  admin: email me about failed sign-ups
 """
 
@@ -53,6 +54,7 @@ AppSettings = Annotated[Settings, Depends(get_settings)]
 type ActivityType = Literal[
     "member_signed_up", "member_logged_in", "member_logged_out", "member_deleted_profile",
     "signup_failed", "login_failed", "key_emailed", "key_email_failed", "key_revoked",
+    "meeting_processed", "meeting_failed",
 ]
 type Source = Literal["server", "client"]  # "database" is written by the triggers only
 
@@ -85,6 +87,27 @@ REASONS: dict[str, tuple[str, str]] = {
     "email_not_configured": ("메일 발송이 설정되지 않았습니다(데모 모드).", "Sending email is not set up (demo mode)."),
     "replaced_by_new_key": ("새 키를 보내면서 이전 키가 자동으로 취소되었습니다.",
                             "Revoked automatically because a new key was issued."),
+    # Meetings (Feature 3): why a recording could not be processed.
+    "audio_wrong_type": ("파일 내용이 지원하는 오디오 형식이 아닙니다(m4a, mp3, wav, webm, ogg).",
+                         "The file's content is not a supported audio format (m4a, mp3, wav, webm, ogg)."),
+    "audio_unreadable": ("오디오 파일이 손상되어 읽을 수 없습니다.", "The audio file is damaged and can't be read."),
+    "audio_empty": ("녹음에 소리가 없습니다.", "The recording contains no sound."),
+    "audio_too_big": ("파일이 최대 크기보다 큽니다.", "The file is bigger than the maximum size."),
+    "audio_too_long": ("녹음이 최대 길이보다 깁니다. 나누어 올려 주세요.",
+                       "The recording is longer than the maximum. Please split it."),
+    "audio_missing": ("오디오 파일을 찾을 수 없습니다.", "The audio file could not be found."),
+    "audio_download_failed": ("저장된 오디오를 불러오지 못했습니다. 다시 시도해 주세요.",
+                              "The stored audio could not be loaded. Please try again."),
+    "audio_timeout": ("오디오 변환이 너무 오래 걸렸습니다.", "Converting the audio took too long."),
+    "ffmpeg_missing": ("서버에 오디오 변환 프로그램(ffmpeg)이 없습니다. 관리자에게 알려 주세요.",
+                       "The server has no audio converter (ffmpeg). Please tell your administrator."),
+    "no_speech": ("녹음에서 말소리를 찾지 못했습니다.", "No speech was found in the recording."),
+    "stt_failed": ("음성 인식 서비스를 사용할 수 없습니다. 나중에 다시 시도해 주세요.",
+                   "The speech-to-text service is not available. Please try again later."),
+    "ai_failed": ("AI 모델이 응답하지 않았습니다. 나중에 다시 시도해 주세요.",
+                  "The AI models did not answer. Please try again later."),
+    "no_access": ("만든 사람이 더 이상 이 회의에 접근할 수 없습니다.", "Its creator can no longer access this meeting."),
+    "unexpected": ("예상하지 못한 오류가 발생했습니다. 다시 시도해 주세요.", "An unexpected error occurred. Please try again."),
     "unknown": ("원인을 확인하지 못했습니다.", "The cause could not be determined."),
 }
 
@@ -124,6 +147,7 @@ async def record_activity(
     reason: str | None = None,
     source: Source = "server",
     user_agent: str | None = None,
+    meeting_id: UUID | None = None,
 ) -> None:
     """Store one event. `email` is masked here. Never raises: a notification must not break the request."""
     try:
@@ -131,12 +155,13 @@ async def record_activity(
             await conn.execute(
                 """
                 insert into public.activity_events
-                  (org_id, type, user_id, worker_key_id, email, reason, source, user_agent, request_id)
+                  (org_id, type, user_id, worker_key_id, email, reason, source, user_agent, request_id, meeting_id)
                 values (%s, %s, (select id from public.profiles where id = %s),
-                        (select id from public.worker_keys where id = %s), %s, %s, %s, %s, %s)
+                        (select id from public.worker_keys where id = %s), %s, %s, %s, %s, %s,
+                        (select id from public.meetings where id = %s))
                 """,
                 (org_id, type_, user_id, worker_key_id, mask_email(email)[:254] if email else None, reason, source,
-                 (user_agent or "")[:300] or None, get_request_id()),
+                 (user_agent or "")[:300] or None, get_request_id(), meeting_id),
             )
     except Exception:  # noqa: BLE001
         logger.exception("activity_write_failed type=%s", type_)
@@ -258,6 +283,8 @@ class ActivityOut(BaseModel):
     source: Literal["server", "database", "client"]
     device: str | None
     request_id: str | None
+    meeting_id: UUID | None = None  # meeting events: what to open
+    meeting_title: str | None = None
 
 
 class ActivityPage(BaseModel):
@@ -267,7 +294,7 @@ class ActivityPage(BaseModel):
 
 # Unread = newer than my "mark all as read". My own logins are not news to me; failures always are.
 UNREAD = """(e.created_at > (select activity_read_at from public.profiles where id = auth.uid())
-             and (e.failed or e.user_id is distinct from auth.uid()))"""
+             and (e.failed or e.type = 'meeting_processed' or e.user_id is distinct from auth.uid()))"""
 
 
 @router.get("")
@@ -282,7 +309,8 @@ async def list_activity(
     limit_: Annotated[int, Query(alias="limit", ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
 ) -> ActivityPage:
-    """Runs as the admin: RLS limits it to their organization. `from`/`to` are Korean days, inclusive."""
+    """Runs as the user. RLS: admins get their organization's events, and everybody (admins too) only
+    their OWN meetings' events. `from`/`to` are Korean days, inclusive."""
     where = """
         where (%(type)s::text is null or e.type = %(type)s)
           and (%(user_id)s::uuid is null or e.user_id = %(user_id)s)
@@ -293,18 +321,19 @@ async def list_activity(
     params = {"type": type_, "user_id": user_id, "failed": None if result is None else result == "failed",
               "from": from_, "to": to, "limit": limit_, "offset": offset}
     async with user_connection(pool, user.claims) as conn:
-        await require_admin(conn)
         cur = await conn.execute(f"select count(*) as n from public.activity_events e {where}", params)
         row = await cur.fetchone()
         cur = await conn.execute(
             f"""
             select e.id, e.created_at, e.type, e.failed, {UNREAD} as unread, e.user_id, e.reason, e.source,
+                   e.meeting_id, mt.title as meeting_title,
                    e.user_agent, e.request_id, coalesce(e.email, m.email) as email,
                    case when e.type like 'key\\_%%' then k.full_name else coalesce(m.full_name, k.full_name) end as name,
                    case when e.type like 'key\\_%%' then m.full_name end as actor_name
             from public.activity_events e
             left join public.org_member_emails() m on m.user_id = e.user_id
             left join public.worker_keys k on k.id = e.worker_key_id
+            left join public.meetings mt on mt.id = e.meeting_id
             {where}
             order by e.created_at desc, e.id limit %(limit)s offset %(offset)s
             """,
@@ -326,7 +355,6 @@ class Unread(BaseModel):
 @router.get("/unread")
 async def unread(user: User, pool: Pool) -> Unread:
     async with user_connection(pool, user.claims) as conn:
-        await require_admin(conn)
         cur = await conn.execute(f"select count(*) as n from public.activity_events e where {UNREAD}")
         row = await cur.fetchone()
     return Unread(count=int(row["n"]) if row else 0)
@@ -334,9 +362,8 @@ async def unread(user: User, pool: Pool) -> Unread:
 
 @router.post("/read", status_code=status.HTTP_204_NO_CONTENT)
 async def mark_all_read(user: User, pool: Pool) -> Response:
-    """Only for me: every admin has their own unread count."""
+    """Only for me: everybody has their own unread count."""
     async with user_connection(pool, user.claims) as conn:
-        await require_admin(conn)
         await conn.execute("update public.profiles set activity_read_at = now() where id = auth.uid()")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

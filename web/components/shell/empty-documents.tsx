@@ -7,15 +7,22 @@ import { useEffect, useState } from "react";
 import { buttonVariants } from "@/components/ui/button";
 import { countReadyDocuments } from "@/lib/documents";
 import { useI18n } from "@/lib/i18n";
+import { listMeetings } from "@/lib/meetings";
 import { useWorkspace } from "@/lib/workspace";
 
-/** Number of READY documents in the selected team (null while loading or on error). */
+/** Things the AI can search. Most teams have documents: meetings are only counted when there are none. */
+async function countSources(teamId: string | null): Promise<number> {
+  const documents = await countReadyDocuments(teamId);
+  return documents || (await listMeetings(teamId)).filter((m) => m.status === "ready").length;
+}
+
+/** Number of READY documents (or meetings) in the selected team (null while loading or on error). */
 export function useReadyCount(): number | null {
   const { teamId } = useWorkspace();
   const [state, setState] = useState<{ teamId: string | null; count: number | null } | null>(null);
   useEffect(() => {
     let stale = false;
-    countReadyDocuments(teamId)
+    countSources(teamId)
       .then((count) => !stale && setState({ teamId, count }))
       .catch(() => !stale && setState({ teamId, count: null }));
     return () => {

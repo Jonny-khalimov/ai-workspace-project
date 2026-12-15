@@ -188,6 +188,24 @@ class Settings(BaseSettings):
     injection_window_tokens: int = 400  # the model reads at most 512 tokens; leave a margin
     injection_scan_concurrency: int = 2
     injection_scan_max_wait_s: float = 65.0  # wait this long for the guard's per-minute limit
+    # --- Meetings (Feature 3) ---
+    meetings_bucket: str = "meetings"
+    meeting_max_upload_mb: int = 50  # Supabase free plan: at most 50 MB per file
+    meeting_job_url_days: int = 7  # how long an interrupted job can still fetch its recording
+    meeting_max_minutes: int = 120  # = one model's free speech-to-text budget for a whole day
+    meeting_audio_retention_days: int = 30  # then the audio is deleted; transcript and minutes stay
+    # Speech-to-text on Groq (free tier); order = priority. Audio goes there in pieces.
+    groq_stt_model: CommaList = ["whisper-large-v3", "whisper-large-v3-turbo"]
+    # 600 s INCLUDING the overlap: exactly three pieces fit into Groq's 1,800 audio seconds per hour.
+    stt_chunk_s: float = 600.0
+    stt_overlap_s: float = 2.0
+    stt_timeout_s: float = 120.0
+    diarization_window_s: float = 3600.0  # audio per "who speaks?" call
+    minutes_budget_ratio: float = 0.8  # share of the smallest "minutes" model limit one call may use
+    ffmpeg_path: str = "ffmpeg"  # a program on the PATH, or a full path
+    ffmpeg_timeout_s: float = 300.0
+    meeting_worker_poll_s: float = 15.0  # how often the worker looks for due or interrupted jobs
+    meeting_job_max_attempts: int = 3  # failures in a row; waiting for a free-tier limit is not a failure
     # File safety (all checked inside the isolated parser process)
     zip_max_uncompressed_mb: int = 200
     zip_max_entries: int = 3000
@@ -238,7 +256,8 @@ class Settings(BaseSettings):
         default=None, validation_alias=AliasChoices("LANGFUSE_HOST", "LANGFUSE_BASE_URL")
     )
 
-    @field_validator("gemini_model", "groq_model", "openrouter_model", "groq_guard_model", mode="before")
+    @field_validator("gemini_model", "groq_model", "openrouter_model", "groq_guard_model", "groq_stt_model",
+                     mode="before")
     @classmethod
     def split_comma_list(cls, value: Any) -> Any:
         """Accept "a, b,c" (and still accept a real list)."""

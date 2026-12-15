@@ -6,7 +6,15 @@ from collections.abc import AsyncIterator, Sequence
 from pydantic import BaseModel
 
 from core.llm.errors import NotSupported
-from core.llm.types import ChatMessage, Completion, EmbedTask, ToolCompletion, ToolSpec
+from core.llm.types import (
+    AudioInput,
+    ChatMessage,
+    Completion,
+    EmbedTask,
+    SttCompletion,
+    ToolCompletion,
+    ToolSpec,
+)
 
 
 class LLMProvider(ABC):
@@ -67,6 +75,12 @@ class LLMProvider(ABC):
     async def classify(self, model: str, text: str) -> Completion:
         """Run a classifier model on ONE text; `Completion.text` is its raw output (a score)."""
         raise NotSupported(f"{self.name} does not support classification")
+
+    async def transcribe(
+        self, model: str, audio: AudioInput, *, language: str | None = None
+    ) -> SttCompletion:
+        """Speech to text with segment timestamps."""
+        raise NotSupported(f"{self.name} does not support speech-to-text")
 
     async def embed(
         self, model: str, texts: Sequence[str], *, task: EmbedTask, dim: int

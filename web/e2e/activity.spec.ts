@@ -70,7 +70,12 @@ test("4. the worker signs up with the emailed key; the bell shows \"signed up\" 
   await expectInvitedForm(guest, admin.company);
   await submitWorkerSignup(guest, worker, { key: invite.key });
   await guest.waitForURL(/\/workspace\/chat/);
-  await expect(guest.getByTestId("activity-bell")).toHaveCount(0); // members have no bell
+  // A member's bell is only for their own meetings: no sign-ups or logins, not even their own.
+  await guest.getByTestId("activity-bell").click();
+  await expect(guest.getByText("활동이 없습니다.")).toBeVisible();
+  await expect(guest.getByTestId("activity-item")).toHaveCount(0);
+  await expect(guest.getByTestId("activity-unread")).toHaveCount(0);
+  await guest.keyboard.press("Escape");
 
   await page.reload();
   await expect(page.getByTestId("activity-unread")).toHaveText("2");

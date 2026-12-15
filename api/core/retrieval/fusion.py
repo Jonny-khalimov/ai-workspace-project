@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+from core.retrieval.meeting import MeetingRef
 from core.retrieval.query import ArticleRef, QueryRefs
 
 
@@ -39,6 +40,7 @@ class Candidate:
     rerank_reason: str | None = None
     injection_flagged: bool = False  # Step 11: Prompt Guard flagged this chunk
     injection_scanned: bool = True  # False = not scanned yet (or the guard was unavailable)
+    meeting: MeetingRef | None = None  # Feature 3: set for chunks of a meeting
 
     @classmethod
     def from_row(cls, row: Mapping[str, Any]) -> "Candidate":
@@ -55,6 +57,7 @@ class Candidate:
             content_morphs=row.get("content_morphs") or "",
             injection_flagged=bool(row.get("injection_flagged")),
             injection_scanned=bool(row.get("injection_scanned", True)),
+            meeting=MeetingRef.from_metadata(row.get("meeting")),
         )
 
 

@@ -6,6 +6,7 @@
 
 import type { AgentInfo, AgentStep, Approval, Artifact } from "@/lib/agent";
 import { API_URL, api, getToken, toApiError } from "@/lib/api";
+import type { MeetingRef } from "@/lib/meetings";
 
 export type Citation = {
   n: number;
@@ -16,6 +17,7 @@ export type Citation = {
   page_start: number | null;
   page_end: number | null;
   snippet: string;
+  meeting?: MeetingRef | null; // Feature 3: a moment in a recording (answers saved before have no field)
 };
 
 export type MessageStatus = "complete" | "stopped" | "error" | "not_found";

@@ -18,6 +18,7 @@ from uuid import UUID
 
 from core.llm.chains import ModelRef
 from core.llm.types import ChatMessage
+from core.retrieval.meeting import MeetingRef
 from core.retrieval.query import HistoryMessage
 from core.security.canary import canary_instruction
 from core.tokens import estimate_tokens
@@ -126,6 +127,7 @@ class PromptSource:
     shortened: bool = False
     flagged: bool = False  # Step 11: Prompt Guard says this text tries to instruct the model
     unscanned: bool = False  # not scanned yet: no verdict either way
+    meeting: MeetingRef | None = None
 
     def header(self) -> str:
         parts = [self.document_title]

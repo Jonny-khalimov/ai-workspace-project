@@ -14,6 +14,7 @@ RULES: dict[str, tuple[int, str]] = {
     "general_team_protected": (status.HTTP_409_CONFLICT, "The General team can't be renamed or deleted."),
     "last_team": (status.HTTP_409_CONFLICT, "The last team can't be deleted."),
     "team_has_documents": (status.HTTP_409_CONFLICT, "Delete or move this team's documents first."),
+    "team_has_meetings": (status.HTTP_409_CONFLICT, "Delete this team's meetings first."),
     "team_org_immutable": (status.HTTP_409_CONFLICT, "A team can't move to another organization."),
     "last_admin": (status.HTTP_409_CONFLICT, "The organization needs at least one admin."),
     "member_not_found": (status.HTTP_404_NOT_FOUND, "Member not found."),

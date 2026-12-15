@@ -38,6 +38,8 @@ jobs:
           cache-dependency-glob: api/uv.lock
       - name: Install dependencies (exactly the lock file; Python from api/.python-version)
         run: uv sync --locked
+      - name: ffmpeg (meeting audio; without it those tests are skipped)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Ruff
         run: uv run ruff check .
       - name: Offline tests (incl. slow) with coverage
@@ -117,6 +119,8 @@ jobs:
       - name: Install API dependencies
         working-directory: api
         run: uv sync --locked
+      - name: ffmpeg (the API converts the meeting recordings of the E2E tests)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Integration tests (RLS audit included)
         working-directory: api
         run: uv run pytest -m integration --cov --cov-report=term --cov-report=xml:coverage-integration.xml

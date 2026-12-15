@@ -30,24 +30,16 @@ import { useWorkspace } from "@/lib/workspace";
 const ALL = "__all__";
 const PAGE = 50;
 
-/** /workspace/activity: admins only. The page hides itself from members; the API and RLS refuse them. */
+type Filters = Required<Pick<ActivityFilters, "type" | "userId" | "result">> & { from: string; to: string };
+
+/**
+ * /workspace/activity. Admins see the organization's events and the filters; members see only
+ * their own meetings' events. The API and RLS decide that: this page only hides the controls.
+ */
 export function ActivityView() {
   const { t } = useI18n();
   const { me } = useWorkspace();
-  if (me.role !== "admin") {
-    return (
-      <div className="mx-auto w-full max-w-5xl p-4 sm:p-8">
-        <PageHeader title={t("activity.title")} subtitle={t("teams.adminOnly")} />
-      </div>
-    );
-  }
-  return <Activity />;
-}
-
-type Filters = Required<Pick<ActivityFilters, "type" | "userId" | "result">> & { from: string; to: string };
-
-function Activity() {
-  const { t } = useI18n();
+  const admin = me.role === "admin";
   const [filters, setFilters] = useState<Filters>({ type: null, userId: null, result: null, from: "", to: "" });
   const [limit, setLimit] = useState(PAGE);
   const [refresh, setRefresh] = useState(0);
@@ -61,11 +53,11 @@ function Activity() {
   };
 
   useEffect(() => {
-    listMembers().then(setMembers, () => setMembers([]));
+    if (admin) listMembers().then(setMembers, () => setMembers([]));
     const reload = () => setRefresh((n) => n + 1);
     window.addEventListener(ACTIVITY_READ_EVENT, reload);
     return () => window.removeEventListener(ACTIVITY_READ_EVENT, reload);
-  }, []);
+  }, [admin]);
 
   useEffect(() => {
     let stale = false; // a slow answer for old filters must not replace a newer one
@@ -105,10 +97,14 @@ function Activity() {
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 sm:p-8">
-      <PageHeader title={t("activity.title")} subtitle={t("activity.subtitle")} />
+      <PageHeader title={t("activity.title")} subtitle={t(admin ? "activity.subtitle" : "activity.subtitleMember")} />
       <div className="flex flex-wrap items-center gap-2">
-        <Filter label={t("activity.type")} items={typeItems} value={filters.type} onChange={(v) => update({ type: v as ActivityType | null })} />
-        <Filter label={t("activity.member")} items={memberItems} value={filters.userId} onChange={(v) => update({ userId: v })} />
+        {admin && (
+          <>
+            <Filter label={t("activity.type")} items={typeItems} value={filters.type} onChange={(v) => update({ type: v as ActivityType | null })} />
+            <Filter label={t("activity.member")} items={memberItems} value={filters.userId} onChange={(v) => update({ userId: v })} />
+          </>
+        )}
         <Filter label={t("activity.result")} items={resultItems} value={filters.result} onChange={(v) => update({ result: v as "ok" | "failed" | null })} />
         <Input type="date" className="h-8 w-36" aria-label={t("admin.from")} max={filters.to || undefined} value={filters.from} onChange={(e) => update({ from: e.target.value })} />
         <Input type="date" className="h-8 w-36" aria-label={t("admin.to")} min={filters.from || undefined} value={filters.to} onChange={(e) => update({ to: e.target.value })} />
@@ -143,7 +139,7 @@ function Activity() {
           {t("activity.more", { n: state.total - state.items.length })}
         </Button>
       )}
-      <FailedSignupEmails />
+      {admin && <FailedSignupEmails />}
       <p className="text-xs text-muted-foreground">{t("activity.retention")}</p>
     </div>
   );

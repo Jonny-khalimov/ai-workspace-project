@@ -22,6 +22,8 @@ from apps.documents.chat import router as chat_router
 from apps.documents.router import router as documents_router
 from apps.documents.search import router as search_router
 from apps.documents.translation import router as translation_router
+from apps.meetings.router import router as meetings_router
+from apps.meetings.worker import MeetingWorker, WorkerOptions
 from core.agents.service import open_checkpointer
 from core.db import create_pool
 from core.email import create_email_sender
@@ -63,19 +65,27 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.storage = StorageClient(
         settings.supabase_url, settings.supabase_publishable_key, settings.documents_bucket
     )
+    app.state.meeting_storage = StorageClient(
+        settings.supabase_url, settings.supabase_publishable_key, settings.meetings_bucket
+    )
     # Step 10: LangGraph checkpoints (own pool + schema) and the email sender (core/email.py).
     checkpointer, checkpoint_pool = await open_checkpointer(
         settings.database_url, max_size=settings.checkpoint_pool_max_size
     )
     app.state.agent_checkpointer = checkpointer
     app.state.email_sender = create_email_sender(settings)
+    # Feature 3: works through the meeting jobs, first the ones a restart interrupted.
+    app.state.meeting_worker = MeetingWorker(pool, llm_gateway, WorkerOptions.from_settings(settings))
+    app.state.meeting_worker.start()
     try:
         yield
     finally:
+        await app.state.meeting_worker.aclose()  # first: gives its job back, for the next start
         await checkpoint_pool.close()
         await llm_gateway.aclose()  # first: flushes queued usage rows + quota deltas while the pool is open
         await pool.close()
         await app.state.storage.aclose()
+        await app.state.meeting_storage.aclose()
 
 
 # Production: no interactive docs and no OpenAPI schema (a map of every endpoint for attackers).
@@ -116,6 +126,7 @@ app.include_router(search_router)
 app.include_router(chat_router)
 app.include_router(agent_router)
 app.include_router(translation_router)
+app.include_router(meetings_router)
 app.include_router(teams_router)
 app.include_router(worker_keys_router)
 app.include_router(invites_router)

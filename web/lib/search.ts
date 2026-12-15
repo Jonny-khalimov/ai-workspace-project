@@ -4,6 +4,7 @@
  */
 
 import { api } from "@/lib/api";
+import type { MeetingRef } from "@/lib/meetings";
 
 export type HistoryMessage = { role: "user" | "assistant"; content: string };
 
@@ -40,6 +41,7 @@ export type SearchResult = {
   chunk_index: number;
   content: string;
   matched_terms: string[];
+  meeting: MeetingRef | null;
   scores: SearchScores;
 };
 

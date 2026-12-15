@@ -14,6 +14,7 @@ pipeline (chunking, hybrid search, rerank, answer streaming, citations, agent lo
             glossary terms replaced, "제N조" -> "Article N (제N조)", the rest kept, so every number
             survives; a " [EN]" mark shows it went through); other schemas: best effort.
   tools     a scripted plan: summarize_document, then send_email when the user asked for mail.
+  stt       a fixed Korean meeting (fake_meeting.py), plus its speakers and minutes (Feature 3).
   classify  the injection guard: 0.99 for obvious injection phrases, else 0.01.
 
 The startup validator refuses LLM_MODE=fake with ENVIRONMENT=production (app/config.py).
@@ -29,7 +30,17 @@ from typing import Any
 from pydantic import BaseModel
 
 from core.llm.base import LLMProvider
-from core.llm.types import ChatMessage, Completion, EmbedTask, ToolCall, ToolCompletion, ToolSpec
+from core.llm.providers.fake_meeting import DIARIZE_RULE, MINUTES_RULES, fake_transcription
+from core.llm.types import (
+    AudioInput,
+    ChatMessage,
+    Completion,
+    EmbedTask,
+    SttCompletion,
+    ToolCall,
+    ToolCompletion,
+    ToolSpec,
+)
 from core.retrieval.korean import to_search_terms
 from core.tokens import estimate_tokens
 
@@ -37,6 +48,7 @@ FAKE = "fake"
 FAKE_CHAT_MODEL = "fake-llm"
 FAKE_GUARD_MODEL = "fake-guard"
 FAKE_EMBEDDING_MODEL = "fake-embedding"
+FAKE_STT_MODEL = "fake-whisper"
 
 NOT_FOUND_KO = "제공된 문서에서 찾을 수 없습니다."  # same text as core.rag.prompt.NOT_FOUND_KO
 NOT_FOUND_EN = "I could not find this in the provided documents."
@@ -264,6 +276,7 @@ def json_output(messages: Sequence[ChatMessage], schema: type[BaseModel]) -> str
         "RouteDecision": router_output,
         "JudgeOutput": judge_output,
         "TranslationBatch": translate_output,
+        **{name: lambda m, rule=rule: rule(_user_text(m)) for name, rule in (DIARIZE_RULE | MINUTES_RULES).items()},
     }
     rule = rules.get(schema.__name__)
     if rule is not None:
@@ -363,6 +376,11 @@ class FakeProvider(LLMProvider):
         result.tokens_in, result.tokens_out = _usage(messages, result.text + json.dumps(
             [c.arguments for c in result.tool_calls], ensure_ascii=False))
         return result
+
+    async def transcribe(
+        self, model: str, audio: AudioInput, *, language: str | None = None
+    ) -> SttCompletion:
+        return fake_transcription(audio.duration_s)
 
     async def classify(self, model: str, text: str) -> Completion:
         lowered = text.lower()

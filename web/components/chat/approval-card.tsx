@@ -6,7 +6,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { type Approval, type CalendarPayload, type EmailPayload, type Recipient, downloadIcs, listRecipients } from "@/lib/agent";
+import { type ActionOut, type Approval, type CalendarPayload, type EmailPayload, type Recipient, downloadIcs, listRecipients } from "@/lib/agent";
 import { errorMessage } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 
@@ -16,6 +16,27 @@ export type ApprovalState = {
   demo?: boolean; // EMAIL_PROVIDER=demo: approved, but no mail actually left the server
   error?: string | null;
 };
+
+export const timeOf = (iso: string | null | undefined, locale: string) =>
+  new Date(iso ?? Date.now()).toLocaleTimeString(locale === "ko" ? "ko-KR" : "en-US", { hour: "2-digit", minute: "2-digit" });
+
+/** The card's state for an action loaded from the server. */
+export function stateFromAction(a: ActionOut, locale: string): ApprovalState {
+  switch (a.status) {
+    case "executed":
+      return { status: "executed", time: timeOf(a.executed_at, locale), demo: a.result?.provider === "demo" };
+    case "failed":
+      return { status: "failed", error: a.error };
+    case "rejected":
+      return { status: "rejected" };
+    case "expired":
+      return { status: "expired" };
+    case "approved": // approved but not executed (the stream was cut): nothing more to do here
+      return { status: "failed", error: a.error };
+    default:
+      return { status: "pending" };
+  }
+}
 
 type Props = {
   approval: Approval;
@@ -27,7 +48,7 @@ type Props = {
 
 // One request per page: the org members do not change while the chat is open.
 let recipientsPromise: Promise<Recipient[]> | null = null;
-function useRecipients(): Recipient[] {
+export function useRecipients(): Recipient[] {
   const [list, setList] = useState<Recipient[]>([]);
   useEffect(() => {
     recipientsPromise ??= listRecipients().catch(() => {

@@ -38,6 +38,10 @@ uv run uvicorn app.main:app --reload --port 8000
 
 Check it: http://localhost:8000/health
 
+The meeting assistant needs **ffmpeg** to read recordings (everything else works without it). Either
+install it (macOS: `brew install ffmpeg`), or run the API from its Docker image, which contains it:
+`docker compose --env-file web/.env.local up --build api` (add `LLM_MODE=real` in front for real models).
+
 **Frontend** (terminal 2):
 
 ```bash
@@ -85,6 +89,10 @@ npm run e2e:report           # open the HTML report; failed tests have a screens
 
 To debug with the Playwright UI, start the stack yourself and let Playwright reuse it:
 `./scripts/e2e-stack.sh` in one terminal, `cd web && E2E_REUSE_SERVERS=1 npm run e2e:ui` in another.
+
+The meeting tests need ffmpeg (see above). Without it on your machine, run both servers from the
+Docker images (fake LLM mode) and reuse them:
+`docker compose --env-file web/.env.local up --build`, then `cd web && E2E_REUSE_SERVERS=1 npm run e2e`.
 
 **4. Smoke eval (retrieval quality gate)**: 15 reviewed questions, fake LLM mode, no keys (~10 s):
 

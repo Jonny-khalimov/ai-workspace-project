@@ -39,6 +39,12 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # ---- 2. runtime ------------------------------------------------------------------------------
 FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime
 
+# Feature 3: ffmpeg turns uploaded recordings into 16 kHz mono pieces for speech-to-text. It runs
+# as a separate, short-lived process (core/audio/ffmpeg.py). No "recommended" packages.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 # A fixed, unprivileged user. Files stay owned by root, so the app cannot modify its own code.
 RUN groupadd --system --gid 10001 app \
     && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app

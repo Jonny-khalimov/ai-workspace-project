@@ -30,11 +30,12 @@ from pydantic import BaseModel, Field
 from app.activity import record_activity
 from app.config import Settings, get_settings
 from app.db_errors import raise_db_error
+from apps.meetings.retention import purge_expired_audio
 from core.auth import CurrentUser, get_current_user
 from core.db import DbConnection, DbPool, get_pool, service_connection, user_connection
 from core.ratelimit import limit
 from core.security.events import record_security_event
-from core.storage import StorageClient, StorageError, get_storage
+from core.storage import StorageClient, StorageError, get_meeting_storage, get_storage
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["privacy"])
@@ -42,6 +43,7 @@ router = APIRouter(tags=["privacy"])
 User = Annotated[CurrentUser, Depends(get_current_user)]
 Pool = Annotated[DbPool, Depends(get_pool)]
 Storage = Annotated[StorageClient, Depends(get_storage)]
+MeetingStorage = Annotated[StorageClient, Depends(get_meeting_storage)]
 
 DELETE_ACCOUNT_WORD = "삭제"
 STORAGE_BATCH = 500
@@ -62,6 +64,7 @@ class RetentionResult(BaseModel):
     llm_calls_days: int | None = None
     deleted_activity: int = 0
     activity_days: int | None = None
+    deleted_recordings: int = 0  # meeting audio past its date; transcripts and minutes stay
 
 
 class SecurityEventOut(BaseModel):
@@ -105,7 +108,27 @@ async def _delete_checkpoints(conn: DbConnection, run_ids: list[UUID]) -> None:
         await conn.execute(f"delete from agent_checkpoints.{table} where thread_id = any(%s)", (threads,))
 
 
-async def _delete_org_files(pool: DbPool, user: CurrentUser, storage: StorageClient, org_id: UUID) -> int:
+async def _remove_files(storage: StorageClient, user: CurrentUser, paths: list[str]) -> None:
+    for i in range(0, len(paths), STORAGE_BATCH):
+        await storage.remove(paths[i : i + STORAGE_BATCH], access_token=user.access_token)
+
+
+async def _delete_private_files(pool: DbPool, user: CurrentUser, storage: StorageClient, meetings: StorageClient) -> None:
+    """Files that only I can see: private documents and private recordings. Their rows are deleted with
+    my profile (ON DELETE CASCADE), so the files have to go first or nobody could ever find them."""
+    async with user_connection(pool, user.claims) as conn:
+        cur = await conn.execute("select file_path, parsed_path from public.documents where owner_id = auth.uid()")
+        files = [p for r in await cur.fetchall() for p in (r["file_path"], r["parsed_path"]) if p]
+        cur = await conn.execute(
+            "select audio_path from public.meetings where owner_id = auth.uid() and audio_path is not null")
+        recordings = [r["audio_path"] for r in await cur.fetchall()]
+    await _remove_files(storage, user, files)
+    await _remove_files(meetings, user, recordings)
+
+
+async def _delete_org_files(
+    pool: DbPool, user: CurrentUser, storage: StorageClient, meetings: StorageClient, org_id: UUID
+) -> int:
     """Remove every stored file of the organization, using the ADMIN's own token (Storage RLS).
 
     Storage only lets team members touch a team's files, and an admin is not always in every
@@ -122,9 +145,13 @@ async def _delete_org_files(pool: DbPool, user: CurrentUser, storage: StorageCli
             "select file_path, parsed_path from public.documents where org_id = %s", (org_id,)
         )
         paths = [p for r in await cur.fetchall() for p in (r["file_path"], r["parsed_path"]) if p]
-    for i in range(0, len(paths), STORAGE_BATCH):
-        await storage.remove(paths[i : i + STORAGE_BATCH], access_token=user.access_token)
-    return len(paths)
+        cur = await conn.execute(
+            "select audio_path from public.meetings where org_id = %s and audio_path is not null", (org_id,)
+        )
+        recordings = [r["audio_path"] for r in await cur.fetchall()]
+    await _remove_files(storage, user, paths)
+    await _remove_files(meetings, user, recordings)
+    return len(paths) + len(recordings)
 
 
 async def _delete_organization(pool: DbPool, org_id: UUID) -> dict[str, int]:
@@ -146,7 +173,9 @@ async def _delete_organization(pool: DbPool, org_id: UUID) -> dict[str, int]:
 
 
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(limit("privacy_hour"))])
-async def delete_me(body: DeleteMeRequest, user: User, pool: Pool, storage: Storage) -> Response:
+async def delete_me(
+    body: DeleteMeRequest, user: User, pool: Pool, storage: Storage, meetings: MeetingStorage
+) -> Response:
     if body.confirm.strip() != DELETE_ACCOUNT_WORD:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
                             {"code": "confirm_mismatch", "message": f'Type "{DELETE_ACCOUNT_WORD}" to confirm.'})
@@ -161,7 +190,7 @@ async def delete_me(body: DeleteMeRequest, user: User, pool: Pool, storage: Stor
     if not me["others"]:
         # Alone in the organization: deleting the account means deleting the organization too.
         try:
-            await _delete_org_files(pool, user, storage, me["org_id"])
+            await _delete_org_files(pool, user, storage, meetings, me["org_id"])
         except StorageError as exc:
             logger.error("delete_me_storage_failed status=%s", exc.status_code)
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Could not delete the stored files. Please try again.") from exc
@@ -170,6 +199,11 @@ async def delete_me(body: DeleteMeRequest, user: User, pool: Pool, storage: Stor
                                     details={"organization_deleted": True, **counts})
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
+    try:
+        await _delete_private_files(pool, user, storage, meetings)
+    except StorageError as exc:
+        logger.error("delete_me_storage_failed status=%s", exc.status_code)
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Could not delete the stored files. Please try again.") from exc
     async with service_connection(pool) as conn:
         cur = await conn.execute("select id from public.agent_runs where user_id = %s", (user.user_id,))
         await _delete_checkpoints(conn, [r["id"] for r in await cur.fetchall()])
@@ -188,7 +222,9 @@ async def delete_me(body: DeleteMeRequest, user: User, pool: Pool, storage: Stor
 
 
 @router.delete("/organization", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(limit("privacy_hour"))])
-async def delete_organization(body: DeleteOrganizationRequest, user: User, pool: Pool, storage: Storage) -> Response:
+async def delete_organization(
+    body: DeleteOrganizationRequest, user: User, pool: Pool, storage: Storage, meetings: MeetingStorage
+) -> Response:
     me = await _me(pool, user)
     if me["role"] != "admin":
         raise HTTPException(status.HTTP_403_FORBIDDEN, {"code": "not_admin", "message": "Only admins can do this."})
@@ -196,7 +232,7 @@ async def delete_organization(body: DeleteOrganizationRequest, user: User, pool:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
                             {"code": "confirm_mismatch", "message": "Type the company name exactly to confirm."})
     try:
-        files = await _delete_org_files(pool, user, storage, me["org_id"])
+        files = await _delete_org_files(pool, user, storage, meetings, me["org_id"])
     except StorageError as exc:
         logger.error("delete_org_storage_failed status=%s", exc.status_code)
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Could not delete the stored files. Please try again.") from exc
@@ -207,7 +243,9 @@ async def delete_organization(body: DeleteOrganizationRequest, user: User, pool:
 
 
 @router.post("/admin/retention/run", dependencies=[Depends(limit("privacy_hour"))])
-async def run_retention(user: User, pool: Pool, settings: Annotated[Settings, Depends(get_settings)]) -> RetentionResult:
+async def run_retention(
+    user: User, pool: Pool, meetings: MeetingStorage, settings: Annotated[Settings, Depends(get_settings)]
+) -> RetentionResult:
     days = settings.conversation_retention_days
     usage_days = settings.llm_calls_retention_days
     activity_days = settings.activity_retention_days
@@ -230,6 +268,7 @@ async def run_retention(user: User, pool: Pool, settings: Annotated[Settings, De
                 deleted_activity = int(row["n"]) if row else 0
     except psycopg.Error as exc:
         raise_db_error(exc)
+    recordings = await purge_expired_audio(pool, meetings, user)  # admins only get here: the functions above check
     async with service_connection(pool) as conn:  # checkpoints of runs that no longer exist
         for table in ("checkpoint_writes", "checkpoint_blobs", "checkpoints"):
             await conn.execute(
@@ -239,10 +278,12 @@ async def run_retention(user: User, pool: Pool, settings: Annotated[Settings, De
     await record_security_event(pool, "retention_purge", user_id=user.user_id, severity="info",
                                 details={"days": days, "deleted_conversations": deleted,
                                          "llm_calls_days": usage_days, "deleted_llm_calls": deleted_calls,
-                                         "activity_days": activity_days, "deleted_activity": deleted_activity})
+                                         "activity_days": activity_days, "deleted_activity": deleted_activity,
+                                         "deleted_recordings": recordings})
     return RetentionResult(deleted_conversations=deleted, days=days or None,
                            deleted_llm_calls=deleted_calls, llm_calls_days=usage_days or None,
-                           deleted_activity=deleted_activity, activity_days=activity_days or None)
+                           deleted_activity=deleted_activity, activity_days=activity_days or None,
+                           deleted_recordings=recordings)
 
 
 @router.get("/admin/security-events")
