@@ -4,7 +4,7 @@ import { citationHref } from "@/components/chat/citation-chip";
 import type { Recipient } from "@/lib/agent";
 import type { Citation } from "@/lib/chat";
 import { translate, type Translate } from "@/lib/i18n";
-import { formatClock, formatOfFile, meetingLabel, type Segment, segmentAt, toPerson } from "@/lib/meetings";
+import { formatClock, formatOfFile, linkMembers, meetingLabel, type Segment, segmentAt, toPerson } from "@/lib/meetings";
 
 const ko: Translate = (key, params) => translate("ko", key, params);
 
@@ -29,6 +29,15 @@ describe("meetings", () => {
     expect(toPerson("이서연", members)).toEqual({ member_id: null, name: "이서연" });
     expect(toPerson("이서연 (c@example.com)", members)).toEqual({ member_id: "3", name: "이서연" });
     expect(toPerson("  ", members)).toBeNull();
+  });
+
+  it("links names that were typed before the member list had loaded", () => {
+    const typed = ["김민수", "박외부", "a@example.com"].map((name) => toPerson(name, [])!);
+    expect(typed.every((p) => p.member_id === null)).toBe(true);
+    expect(linkMembers(typed, [])).toEqual(typed); // still loading
+    const members = [member("1", "김민수", "a@example.com")];
+    // The name and the email are the same person: one entry. The guest stays a guest.
+    expect(linkMembers(typed, members)).toEqual([{ member_id: "1", name: "김민수" }, { member_id: null, name: "박외부" }]);
   });
 
   it("recognizes audio files by name", () => {

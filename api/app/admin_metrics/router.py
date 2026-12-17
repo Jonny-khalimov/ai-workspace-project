@@ -8,6 +8,7 @@ GET /admin/metrics/alerts        banners: a model near its daily quota, a high e
 GET /admin/metrics/unanswered    most frequent "not found" questions (grouped by normalized text)
 GET /admin/metrics/feedback      👎 answers with comment, question and answer preview
 GET /admin/metrics/slow          slowest requests with stage timings and their LLM calls
+GET /admin/metrics/lease         the PUBLIC lease page: analyses per day, refused requests, data-API calls
 GET /admin/metrics/documents     failed, partially indexed and injection-flagged documents
 (security events: GET /admin/security-events from Step 11)
 
@@ -29,7 +30,7 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.admin_metrics import queries as q
-from app.admin_metrics.analytics import DateRange, RangeError, change, group_questions, parse_range, preview, rate
+from app.admin_metrics.analytics import DateRange, RangeError, change, group_questions, parse_range, preview, rate, summarize_lease
 from app.config import Settings, get_settings
 from app.db_errors import raise_db_error
 from core.auth import CurrentUser, get_current_user
@@ -370,3 +371,10 @@ async def documents(
         items.append({**r, "title": preview(r["title"], 120), "error_message": preview(r["error_message"], 300) or None,
                       "problems": problems})
     return {"items": items}
+
+
+@router.get("/lease")
+async def lease(admin: AdminDep, f: FiltersDep, pool: Pool) -> dict[str, Any]:
+    """Public usage, all visitors together. Counts only: the page stores nothing else."""
+    rows: list[dict[str, Any]] = await _run(pool, admin, lambda conn: q.lease_usage(conn, f.range))
+    return {"range": _range_json(f.range), **summarize_lease(rows, f.range)}

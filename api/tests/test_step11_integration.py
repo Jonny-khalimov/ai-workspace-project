@@ -42,12 +42,13 @@ Db = psycopg.Connection[DictRow]
 
 # Tables with RLS on and deliberately NO policy: nobody but the backend role may touch them.
 DENY_ALL_TABLES = {"rate_limits", "llm_quota_usage", "translation_snippets",  # backend-only (service role)
-                   "meeting_jobs", "meeting_audio_chunks"}
+                   "meeting_jobs", "meeting_audio_chunks", "lease_events"}
 # Endpoints that work without logging in: the sign-up form (company name of an invite link, pre-check)
-# and the reports "sign-up / login failed".
+# and the reports "sign-up / login failed". The lease checker (Feature 4) is public: Turnstile + limits protect it.
 PUBLIC_ROUTES = {("GET", "/health"), ("GET", "/ready"), ("POST", "/worker-keys/check"),
                  ("POST", "/worker-keys/signup-failed"), ("GET", "/invite-link/{public_id}"),
-                 ("POST", "/activity/login-failed")}
+                 ("POST", "/activity/login-failed"),
+                 ("POST", "/lease/extract"), ("POST", "/lease/check"), ("POST", "/lease/ask"), ("POST", "/lease/export")}
 
 
 @pytest.fixture

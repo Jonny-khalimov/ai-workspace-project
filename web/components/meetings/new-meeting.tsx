@@ -5,6 +5,7 @@ import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { loadRecipients, useRecipients } from "@/components/chat/approval-card";
 import { ParticipantsField } from "@/components/meetings/participants-field";
 import { Recorder } from "@/components/meetings/recorder";
 import { PageHeader } from "@/components/shell/page-header";
@@ -22,6 +23,7 @@ import {
   createMeeting,
   formatOfFile,
   getMeetingSettings,
+  linkMembers,
   meetingError,
   type MeetingSettings,
   type Participant,
@@ -43,7 +45,8 @@ export function NewMeeting() {
   const [date, setDate] = useState(seoulToday);
   const [team, setTeam] = useState(teamId ?? teams[0]?.id ?? "");
   const [isPrivate, setPrivate] = useState(false);
-  const [participants, setParticipants] = useState<Participant[]>([]);
+  const [entered, setEntered] = useState<Participant[]>([]);
+  const participants = linkMembers(entered, useRecipients()); // again when the member list arrives
   const [consent, setConsent] = useState(false);
   const [source, setSource] = useState<"upload" | "record">("upload");
   const [file, setFile] = useState<File | null>(null);
@@ -96,8 +99,9 @@ export function NewMeeting() {
     setError(null);
     setProgress(0);
     try {
+      const people = linkMembers(participants, await loadRecipients()); // the list may still be loading
       const id = await createMeeting(
-        { title, meeting_date: date, team_id: team, private: isPrivate, participants, consent },
+        { title, meeting_date: date, team_id: team, private: isPrivate, participants: people, consent },
         audio,
         setProgress,
       );
@@ -183,7 +187,7 @@ export function NewMeeting() {
         <ParticipantsField
           id="meeting-participants"
           value={participants}
-          onChange={(next) => setParticipants(next.slice(0, MAX_PARTICIPANTS))}
+          onChange={(next) => setEntered(next.slice(0, MAX_PARTICIPANTS))}
           disabled={uploading}
         />
       </div>

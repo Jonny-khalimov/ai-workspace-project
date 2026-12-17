@@ -48,14 +48,19 @@ type Props = {
 
 // One request per page: the org members do not change while the chat is open.
 let recipientsPromise: Promise<Recipient[]> | null = null;
+export function loadRecipients(): Promise<Recipient[]> {
+  recipientsPromise ??= listRecipients().catch(() => {
+    recipientsPromise = null;
+    return [];
+  });
+  return recipientsPromise;
+}
+
+/** The members, or [] until the list has loaded. */
 export function useRecipients(): Recipient[] {
   const [list, setList] = useState<Recipient[]>([]);
   useEffect(() => {
-    recipientsPromise ??= listRecipients().catch(() => {
-      recipientsPromise = null;
-      return [];
-    });
-    void recipientsPromise.then(setList);
+    void loadRecipients().then(setList);
   }, []);
   return list;
 }

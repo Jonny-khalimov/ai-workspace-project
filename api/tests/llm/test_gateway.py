@@ -68,6 +68,13 @@ def test_speakers_use_the_strongest_listening_model_first() -> None:
     assert [r.model for r in chains["minutes"]] == [lite, lite_old, "openai/gpt-oss-120b", flash]
 
 
+def test_lease_pages_are_read_by_lite_models_first_and_only_by_models_that_see() -> None:
+    flash, lite, lite_old = "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"
+    chains = build_chains({"gemini": [flash, lite, lite_old], "groq": ["openai/gpt-oss-120b"]})
+    assert [r.model for r in chains["vision_extract"]] == [lite, lite_old, flash]
+    assert [r.model for r in chains["lease"]] == [lite, lite_old, "openai/gpt-oss-120b", flash]
+
+
 def test_build_chains_without_disabled_provider() -> None:
     chains = build_chains({"gemini": ["g1"], "groq": ["q1"]})  # openrouter disabled
     assert [r.key for r in chains["answer"]] == ["gemini:g1", "groq:q1"]

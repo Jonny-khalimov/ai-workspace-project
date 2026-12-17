@@ -170,6 +170,7 @@ That keeps us at ≤ 6 active secret versions (free tier: 6 versions + 10,000 ac
 | `GEMINI_API_KEY` | yes |
 | `GROQ_API_KEY` | recommended (fallback + Prompt Guard) |
 | `METRICS_TOKEN` | yes (a long random string, protects `GET /metrics`) |
+| `TURNSTILE_SECRET_KEY` | yes for `/lease` (the REAL key, see 2.7; without it only the lease checker answers "not available") |
 | `LANGFUSE_SECRET_KEY` | optional (also set `LANGFUSE_PUBLIC_KEY` as an env var) |
 | `SMTP_PASSWORD` | optional (only with `EMAIL_PROVIDER=smtp`; a Gmail App Password) |
 | `RESEND_API_KEY` | optional (only with `EMAIL_PROVIDER=resend`) |
@@ -313,11 +314,42 @@ gcloud run services update ai-workspace-api --region=$REGION --image=<new image>
 Gmail allows about 500 recipients a day, and the sender is always your Gmail address. The password
 is only sent after TLS is up with a checked certificate; it is never logged, nor are mail bodies.
 
+### 2.7 Turnstile keys (bot check of the public page `/lease`)
+
+Two pairs of keys. A pair always belongs together: a real secret refuses the token of a testing
+site key, and a testing secret refuses real tokens.
+
+| | Site key (public), `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | Secret key, `TURNSTILE_SECRET_KEY` |
+|---|---|---|
+| **Local development** | `web/.env.local`: `1x00000000000000000000AA` | `api/.env`: `1x0000000000000000000000000000000AA` |
+| **Production** | Vercel, environment **Production**: the real key (`0x...`) | Secret Manager: the real key (`0x...`) |
+| **CI and E2E tests** | empty (a stub, no network) | not needed (`LLM_MODE=fake`) |
+
+The local keys are Cloudflare's official
+[testing keys](https://developers.cloudflare.com/turnstile/troubleshooting/testing/) ("always passes").
+They work on every domain, so the real widget (Cloudflare dashboard → Turnstile → Hostname Management)
+lists only the production domain: no `localhost`.
+
+With a testing secret every bot would pass, and because the same secret signs the lease reports,
+anybody could forge one. So the API **refuses to start** with it when `ENVIRONMENT=production`.
+
+```bash
+gcloud secrets create TURNSTILE_SECRET_KEY --replication-policy=user-managed --locations=$REGION
+read -rs V && printf '%s' "$V" | tr -d '[:space:]' | gcloud secrets versions add TURNSTILE_SECRET_KEY --data-file=- ; unset V
+gcloud secrets add-iam-policy-binding TURNSTILE_SECRET_KEY \
+  --member=serviceAccount:ai-workspace-api@$PROJECT.iam.gserviceaccount.com \
+  --role=roles/secretmanager.secretAccessor
+gcloud run services update ai-workspace-api --region=$REGION \
+  --update-secrets=TURNSTILE_SECRET_KEY=TURNSTILE_SECRET_KEY:latest
+```
+
+The site key is baked into the page at build time: after changing it in Vercel, redeploy the web app.
+
 ### Production settings (what the API checks at startup)
 
 The API **refuses to start** with an unsafe production config: http URLs, a local database,
 the transaction pooler (6543), no `sslmode=require`, `*` in CORS or hosts, DEBUG, Mailpit, fake LLM
-mode, a missing Gemini key, `resend` without a key. Read the Cloud Run log if a revision fails.
+mode, a missing Gemini key, a Turnstile testing key, `resend` without a key. Read the Cloud Run log if a revision fails.
 
 | | Production |
 |---|---|
@@ -343,6 +375,7 @@ mode, a missing Gemini key, `resend` without a key. Read the Cloud Run log if a 
    | `NEXT_PUBLIC_API_URL` | the Cloud Run URL |
    | `NEXT_PUBLIC_SUPABASE_URL` | `https://<ref>.supabase.co` |
    | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | `sb_publishable_...` |
+   | `NEXT_PUBLIC_TURNSTILE_SITE_KEY` | the real site key (`0x...`), environment Production only, see 2.7 |
    | `NEXT_PUBLIC_APP_ENV` | `production` (HSTS + `upgrade-insecure-requests`, and the build checks the two URLs) |
 
    They are baked in at **build time**, also into the CSP header (`connect-src` and `frame-src`

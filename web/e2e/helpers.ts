@@ -8,6 +8,15 @@ export const RULES_DOCX = path.resolve(__dirname, "../../api/tests/fixtures/취�
 /** A 60-second tone: the fake speech-to-text "hears" api/core/llm/providers/fake_meeting.py in it. */
 export const MEETING_WAV = path.resolve(__dirname, "../../api/tests/fixtures/회의-generated.wav");
 
+/** Fictional lease documents from api/tests/fixtures/make_lease.py. */
+const fixture = (name: string) => path.resolve(__dirname, "../../api/tests/fixtures", name);
+export const LEASE_FILES = {
+  riskyPage1: fixture("전세계약서-위험-1-generated.jpg"),
+  riskyPage2: fixture("전세계약서-위험-2-generated.jpg"),
+  riskyRegistry: fixture("등기부-위험-generated.pdf"),
+  safePage: fixture("전세계약서-안전-generated.jpg"),
+};
+
 /** Test-only password (local Supabase rule: 8+ characters, letters and digits). */
 export const PASSWORD = "e2e-test-pass-123";
 

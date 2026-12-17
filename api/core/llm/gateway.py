@@ -97,6 +97,9 @@ logger = logging.getLogger("core.llm")
 
 # Gemini counts 32 tokens per second of audio (docs, checked 2026-12-15).
 AUDIO_TOKENS_PER_S = 32
+# Gemini bills an image as 768x768 tiles of 258 tokens (docs, checked 2026-12-16): a page of
+# 1500x2000 pixels has 6 tiles.
+IMAGE_TOKENS = 6 * 258
 
 type Sleep = Callable[[float], Awaitable[None]]
 
@@ -746,10 +749,11 @@ class LLMGateway:
         )
         prompt_tokens = sum(estimate_tokens(m.content) for m in messages) + (chars // 3)
         prompt_tokens += math.ceil(sum(a.duration_s for m in messages for a in m.audio) * AUDIO_TOKENS_PER_S)
+        prompt_tokens += IMAGE_TOKENS * sum(len(m.images) for m in messages)
         return Needs(
             tokens=prompt_tokens + (max_tokens or 0),
             prompt_tokens=prompt_tokens,
-            vision=task == "vision" or any(m.images for m in messages),
+            vision=task in ("vision", "vision_extract") or any(m.images for m in messages),
             audio=any(m.audio for m in messages),
             json=json_mode,
             tools=tools,

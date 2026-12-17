@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from app.admin_metrics.analytics import DateRange
 from core.db import DbConnection
 
 TZ = "Asia/Seoul"
@@ -209,3 +210,10 @@ async def recent_error_rate(conn: DbConnection, since: datetime) -> dict[str, An
                count(*) filter (where c.status in ('error', 'timeout'))::int as failed
         from public.llm_calls c where c.created_at >= %(since)s
     """, {"since": since})
+
+
+async def lease_usage(conn: DbConnection, r: DateRange) -> list[dict[str, Any]]:
+    return await fetch_all(
+        conn, "select day, kind, name, status, events, avg_latency_ms from public.lease_usage(%(start)s, %(end)s)",
+        {"start": r.start, "end": r.end},
+    )

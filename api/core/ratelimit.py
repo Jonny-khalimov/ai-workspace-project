@@ -99,6 +99,15 @@ def configured_limits(s: Settings) -> dict[str, Limit]:
         "logout_report_minute": Limit("logout_report_minute", s.logout_report_rate_limit_per_minute, minute),
         "activity_failures_hour": Limit("activity_failures_hour", s.activity_failures_per_org_per_hour, hour),
         "failed_signup_email_hour": Limit("failed_signup_email_hour", s.failed_signup_emails_per_hour, hour),
+        "lease_attempt_minute": Limit("lease_attempt_minute", s.lease_attempts_per_minute_ip, minute),
+        "lease_ip_day": Limit("lease_ip_day", s.lease_analyses_per_day_ip, day),
+        "lease_user_day": Limit("lease_user_day", s.lease_analyses_per_day_user, day),
+        "lease_total_day": Limit("lease_total_day", s.lease_analyses_per_day_total, day),
+        "lease_ask_ip_day": Limit("lease_ask_ip_day", s.lease_questions_per_day_ip, day),
+        "lease_ask_user_day": Limit("lease_ask_user_day", s.lease_questions_per_day_user, day),
+        "lease_ask_total_day": Limit("lease_ask_total_day", s.lease_questions_per_day_total, day),
+        "lease_session_checks": Limit("lease_session_checks", s.lease_checks_per_session, day),
+        "lease_export_hour": Limit("lease_export_hour", s.lease_exports_per_hour_ip, hour),
         "privacy_hour": Limit("privacy_hour", s.privacy_rate_limit_per_hour, hour),
     }
 

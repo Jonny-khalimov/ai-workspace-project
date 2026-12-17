@@ -63,6 +63,20 @@ def mask_pii(text: str) -> str:
     return text
 
 
+# Digits in 3+ groups joined by hyphens: how Korean bank accounts are written (110-123-456789).
+_ACCOUNT = re.compile(r"(?<![\d-])\d{2,6}(?:-\d{1,8}){2,3}(?![\d-])")
+# 13 digits with a partly hidden second half, as a registry prints them: 800101-1******
+_PARTIAL_RRN = re.compile(r"(?<!\d)\d{6}\s?-\s?[1-8][*●xX]{2,6}")
+
+
+def mask_document_ids(text: str) -> str:
+    """mask_pii plus the numbers found in contracts: bank accounts and half-hidden 주민등록번호.
+
+    Not part of mask_pii: in logs, "2026-12-16-0001" may be a harmless id. A date (8 digits) stays."""
+    text = _PARTIAL_RRN.sub("[ID]", mask_pii(text))
+    return _ACCOUNT.sub(lambda m: "[ACCOUNT]" if sum(c.isdigit() for c in m.group(0)) >= 10 else m.group(0), text)
+
+
 def mask_value(value: Any) -> Any:
     """mask_pii for nested JSON-like data (dicts, lists, strings); other values unchanged."""
     if isinstance(value, str):

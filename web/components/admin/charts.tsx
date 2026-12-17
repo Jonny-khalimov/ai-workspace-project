@@ -70,7 +70,7 @@ export function ChartCard({
   );
 }
 
-function PointsTable({ points, columns }: { points: Point[]; columns: { key: string; label: string; format: (v: number) => string }[] }) {
+export function PointsTable({ points, columns }: { points: Point[]; columns: { key: string; label: string; format: (v: number) => string }[] }) {
   const { t } = useI18n();
   return (
     <table className="w-full text-sm">
@@ -100,9 +100,9 @@ function PointsTable({ points, columns }: { points: Point[]; columns: { key: str
   );
 }
 
-const axisProps = { tickLine: false, axisLine: false, tickMargin: 8 } as const;
+export const axisProps = { tickLine: false, axisLine: false, tickMargin: 8 } as const;
 // Stacked segments and adjacent bars are separated by a 2px gap in the card's surface color.
-const barGap = { stroke: "var(--card)", strokeWidth: 2 } as const;
+export const barGap = { stroke: "var(--card)", strokeWidth: 2 } as const;
 
 export function QuestionsChart({
   data,

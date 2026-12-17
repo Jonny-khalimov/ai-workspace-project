@@ -71,6 +71,9 @@ def build_chains(
             15 of 15 lines right, 3.5-flash-lite 10, 3.1-flash-lite 8. It needs minutes instead of
             seconds and has 20 requests per day, but this is one background call per hour of audio.
             With audio attached, only models that can listen are used (Gemini).
+    vision_extract: read the pages of a document into JSON (Feature 4). Vision AND JSON models only:
+            lite first (500 requests per day), flash last (20 per day). No Groq model sees images.
+    lease:  the same order as translate: the public lease page must not use up flash's 20 requests.
     """
 
     def refs(provider: str) -> list[ModelRef]:
@@ -102,6 +105,8 @@ def build_chains(
         "translate": big_json,
         "diarize": [r for r in gemini if not is_lite(r.model) and r.spec.supports_json] + big_json,
         "minutes": big_json,
+        "vision_extract": [r for r in big_json if r.spec.supports_vision],
+        "lease": big_json,
         "guard": special(guard, stt=False),
         "stt": special(stt, stt=True),
     }

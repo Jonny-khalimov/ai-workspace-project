@@ -187,6 +187,12 @@ export function toPerson(text: string, members: Recipient[]): Participant | null
   return member ? { member_id: member.user_id, name: member.full_name || member.email } : { member_id: null, name: name.slice(0, 60) };
 }
 
+/** Names typed before the member list had loaded are still plain names: link them now. */
+export function linkMembers(participants: Participant[], members: Recipient[]): Participant[] {
+  const linked = participants.map((p) => (p.member_id ? p : (toPerson(p.name, members) ?? p)));
+  return linked.filter((p, i) => !p.member_id || linked.findIndex((x) => x.member_id === p.member_id) === i); // nobody twice
+}
+
 // --- dates and times ---------------------------------------------------------------------------
 
 /** 754 -> "12:34", 4354 -> "1:12:34". */

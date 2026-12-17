@@ -1,0 +1,328 @@
+{
+  "reviewed_on": "2026-12-16",
+  "disclaimer": {
+    "ko": "법률 자문이 아닙니다. 계약 전 공인중개사·법무사·주택도시보증공사(HUG) 등 전문가와 확인하세요.",
+    "en": "This is not legal advice. Before you sign, check with a professional: a licensed agent (공인중개사), a judicial scrivener (법무사) or the Housing & Urban Guarantee Corporation (HUG, 주택도시보증공사)."
+  },
+  "sources": {
+    "law": {
+      "title": {"ko": "주택임대차보호법 (법률 제21065호, 2026.1.2 시행)", "en": "Housing Lease Protection Act (주택임대차보호법), Act No. 21065, in force since 2 January 2026"},
+      "url": "https://www.law.go.kr/법령/주택임대차보호법"
+    },
+    "standard_contract": {
+      "title": {"ko": "법무부 주택임대차표준계약서", "en": "Ministry of Justice: standard housing lease contract (주택임대차표준계약서)"},
+      "url": "https://www.moj.go.kr/bbs/moj/118/575868/artclView.do"
+    },
+    "hug_guarantee": {
+      "title": {"ko": "HUG 전세보증금반환보증 안내", "en": "HUG: jeonse deposit return guarantee (전세보증금반환보증)"},
+      "url": "https://www.khug.or.kr/hug/web/ig/dr/igdr000001.jsp"
+    },
+    "hug_price": {
+      "title": {"ko": "HUG 안심전세포털: 매매가격 확인", "en": "HUG Safe Jeonse Portal (안심전세포털): check the sale price"},
+      "url": "https://www.khug.or.kr/jeonse/web/s03/s030104.jsp"
+    },
+    "hug_registry": {
+      "title": {"ko": "HUG 안심전세포털: 등기부등본 확인", "en": "HUG Safe Jeonse Portal (안심전세포털): check the property registry"},
+      "url": "https://www.khug.or.kr/jeonse/web/s03/s030105.jsp"
+    },
+    "hug_owner": {
+      "title": {"ko": "HUG 안심전세포털: 소유자 확인", "en": "HUG Safe Jeonse Portal (안심전세포털): check the owner"},
+      "url": "https://www.khug.or.kr/jeonse/web/s03/s030202.jsp"
+    },
+    "hug_clauses": {
+      "title": {"ko": "HUG 안심전세포털: 특약사항", "en": "HUG Safe Jeonse Portal (안심전세포털): special clauses (특약사항)"},
+      "url": "https://www.khug.or.kr/jeonse/web/s03/s030206.jsp"
+    },
+    "hug_priority": {
+      "title": {"ko": "HUG 안심전세포털: 대항력과 우선변제권", "en": "HUG Safe Jeonse Portal (안심전세포털): protection against third parties (대항력) and priority repayment (우선변제권)"},
+      "url": "https://www.khug.or.kr/jeonse/web/s03/s030301.jsp"
+    },
+    "trust": {
+      "title": {"ko": "정책브리핑: 신탁 부동산 전세사기 예방", "en": "Korea Policy Briefing: avoiding fraud with trust property (신탁 부동산)"},
+      "url": "https://www.korea.kr/news/policyNewsView.do?newsId=148939915"
+    },
+    "lease_report": {
+      "title": {"ko": "찾기쉬운 생활법령정보: 주택 임대차 계약 신고", "en": "Easy to Find Practical Law: reporting a housing lease (주택 임대차 신고)"},
+      "url": "https://www.easylaw.go.kr/CSA/template/hwp/csm/629/2-2-5-8/parsed/content.view.html"
+    },
+    "real_price": {
+      "title": {"ko": "국토교통부 실거래가 공개시스템", "en": "Ministry of Land: actual transaction prices (실거래가)"},
+      "url": "https://rt.molit.go.kr"
+    }
+  },
+  "checks": {
+    "jeonse_ratio": {
+      "group": "price",
+      "title": {"ko": "전세가율 (보증금 ÷ 추정 매매가)", "en": "Deposit-to-price ratio (전세가율)"},
+      "why": {
+        "ko": "보증금이 집값에 가까우면, 집값이 조금만 떨어져도 집을 팔거나 경매로 넘겨서는 보증금을 다 돌려받지 못할 수 있습니다. 이런 집을 '깡통전세'라고 부릅니다.",
+        "en": "When the deposit (보증금) is close to the price of the home, even a small fall in prices can mean that a sale or an auction does not pay your deposit back in full. Koreans call such a home an \"empty can\" lease (깡통전세)."
+      },
+      "action": {
+        "ok": {"ko": "추정값입니다. 실거래가 공개시스템과 주변 중개업소에서 시세를 한 번 더 확인하세요.", "en": "This is an estimate. Check the price once more on the official transaction price site (실거래가 공개시스템) and with local agents."},
+        "caution": {"ko": "보증금을 낮추거나 일부를 월세로 바꾸는 것을 협의하고, 계약 전에 HUG 전세보증금반환보증 가입이 가능한지 확인하세요.", "en": "Try to lower the deposit or turn part of it into monthly rent (월세). Before signing, ask whether the HUG deposit return guarantee (전세보증금반환보증) is available for this home."},
+        "high": {"ko": "이 조건으로는 계약을 서두르지 마세요. 보증금을 낮추거나 다른 집을 찾고, HUG 또는 전문가와 먼저 상담하세요.", "en": "Do not rush into this contract. Ask for a lower deposit or look at other homes, and talk to HUG or another professional first."},
+        "unknown": {"ko": "자료가 부족해 계산하지 않았습니다. 안심전세 앱, 실거래가 공개시스템, 여러 중개업소에서 시세를 직접 확인하세요.", "en": "There was not enough data, so we did not guess. Check the price yourself: the Safe Jeonse app (안심전세 앱), the official transaction price site (실거래가 공개시스템) and several agents."}
+      },
+      "sources": ["hug_price", "hug_guarantee", "real_price"]
+    },
+    "owner": {
+      "group": "registry",
+      "title": {"ko": "등기부 소유자와 임대인", "en": "Registered owner and landlord (소유자·임대인)"},
+      "why": {
+        "ko": "집을 빌려줄 권리가 없는 사람과 계약하면 보증금을 보호받지 못할 수 있습니다. 공동소유라면 공유자 모두와 계약하는 것이 안전합니다.",
+        "en": "If you sign with a person who has no right to lease the home, your deposit may not be protected. When a home has several owners, it is safest if all of them sign."
+      },
+      "action": {
+        "ok": {"ko": "계약 날 임대인의 신분증과 등기부의 이름·생년월일을 직접 비교하세요.", "en": "On the signing day, compare the landlord's ID card with the name and birth date in the registry (등기부)."},
+        "caution": {"ko": "공유자 모두의 서명을 받거나, 위임장과 인감증명서를 확인하세요.", "en": "Ask all co-owners to sign, or check the power of attorney (위임장) and the seal certificate (인감증명서)."},
+        "high": {"ko": "이유를 확인하기 전에는 계약금을 보내지 마세요. 대리인이라면 위임장과 인감증명서를 확인하고 소유자와 직접 통화하세요.", "en": "Do not pay anything until you know the reason. If the person is an agent of the owner, check the power of attorney (위임장) and the seal certificate (인감증명서), and speak to the owner directly."},
+        "unknown": {"ko": "등기부의 소유자 이름과 계약서의 임대인 이름을 직접 비교하세요.", "en": "Compare the owner in the registry (등기부) with the landlord (임대인) in the contract yourself."}
+      },
+      "sources": ["hug_owner"]
+    },
+    "rights": {
+      "group": "registry",
+      "title": {"ko": "갑구: 압류·가압류·가처분·신탁·경매 등", "en": "Claims on the ownership (갑구): seizure (압류), trust (신탁), auction (경매) and similar"},
+      "why": {
+        "ko": "이런 등기가 있으면 집이 경매로 넘어가거나 소유자가 바뀔 수 있습니다. 신탁된 집은 신탁회사의 동의 없이 맺은 계약을 보호받지 못할 수 있습니다.",
+        "en": "With such an entry the home may be auctioned or change its owner. If the home is in a trust (신탁), a lease made without the trust company's consent may not be protected."
+      },
+      "action": {
+        "ok": {"ko": "잔금을 보내기 직전에 등기부를 다시 발급해 새 등기가 없는지 확인하세요.", "en": "Get a new registry extract (등기부등본) right before you pay the balance, and check that nothing was added."},
+        "caution": {"ko": "등기의 내용을 전문가와 확인하세요.", "en": "Check the entry with a professional."},
+        "high": {"ko": "등기가 말소되기 전에는 계약하지 않는 것이 안전합니다. 신탁이면 신탁원부와 신탁회사의 동의서를 확인하세요.", "en": "It is safer not to sign until the entry is deleted (말소). For a trust, check the trust register (신탁원부) and the written consent of the trust company."},
+        "unknown": {"ko": "등기부의 갑구를 직접 확인하세요.", "en": "Check section 갑구 of the registry yourself."}
+      },
+      "sources": ["hug_registry", "trust"]
+    },
+    "mortgage": {
+      "group": "registry",
+      "title": {"ko": "을구: 근저당 + 보증금", "en": "Mortgage (근저당) plus your deposit"},
+      "why": {
+        "ko": "먼저 설정된 근저당은 경매에서 보증금보다 먼저 돈을 받습니다. 그래서 채권최고액과 보증금의 합을 집값과 비교합니다.",
+        "en": "In an auction, an earlier mortgage (근저당) is paid before your deposit. So we compare the maximum claim (채권최고액) plus your deposit with the price of the home."
+      },
+      "action": {
+        "ok": {"ko": "잔금 날까지 새 근저당이 생기지 않는지 확인하세요.", "en": "Make sure that no new mortgage appears before the day you pay the balance."},
+        "caution": {"ko": "잔금과 동시에 근저당을 말소하거나 줄이는 조건을 특약에 넣고, 말소를 직접 확인하세요.", "en": "Add a special clause (특약) that the mortgage is deleted or reduced when you pay the balance, and check that it really happened."},
+        "high": {"ko": "근저당이 말소되지 않으면 보증금을 잃을 위험이 큽니다. 말소 조건 없이는 계약하지 말고 전문가와 상담하세요.", "en": "Unless the mortgage is deleted, there is a high risk of losing your deposit. Do not sign without a clause that deletes it, and talk to a professional."},
+        "unknown": {"ko": "등기부의 을구에서 근저당권과 채권최고액을 직접 확인하세요.", "en": "Check section 을구 of the registry yourself for mortgages (근저당권) and the maximum claim (채권최고액)."}
+      },
+      "sources": ["hug_registry", "hug_guarantee"]
+    },
+    "registry_age": {
+      "group": "registry",
+      "title": {"ko": "등기부 발급일", "en": "Issue date of the registry extract (등기부 발급일)"},
+      "why": {
+        "ko": "등기부는 발급한 순간의 상태만 보여 줍니다. 그 뒤에 생긴 근저당이나 압류는 나오지 않습니다.",
+        "en": "An extract only shows the state at the moment it was issued. A later mortgage or seizure is not in it."
+      },
+      "action": {
+        "ok": {"ko": "계약 직전과 잔금을 보내기 직전에 다시 발급하세요.", "en": "Still get a new extract right before you sign and right before you pay the balance."},
+        "caution": {"ko": "서명하기 직전에 인터넷등기소(iros.go.kr)에서 새로 발급하세요.", "en": "Get a new extract from the Internet Registry Office (인터넷등기소, iros.go.kr) right before you sign."},
+        "high": {"ko": "새 등기부를 발급하세요.", "en": "Get a new extract."},
+        "unknown": {"ko": "발급일을 확인할 수 없습니다. 새 등기부를 발급하세요.", "en": "The issue date could not be checked. Get a new extract."}
+      },
+      "sources": ["hug_registry"]
+    },
+    "registry_missing": {
+      "group": "registry",
+      "title": {"ko": "등기부등본이 없습니다", "en": "No registry extract (등기부등본) uploaded"},
+      "why": {
+        "ko": "소유자, 근저당, 압류는 계약서가 아니라 등기부등본에서만 확인할 수 있습니다.",
+        "en": "The owner, mortgages (근저당) and seizures (압류) can only be checked in the registry extract, not in the contract."
+      },
+      "action": {
+        "unknown": {"ko": "인터넷등기소(iros.go.kr)에서 등기부등본을 발급해 다시 검사하세요. 누구나 발급할 수 있습니다.", "en": "Get the extract from the Internet Registry Office (인터넷등기소, iros.go.kr) and run the check again. Anyone may request it."}
+      },
+      "sources": ["hug_registry"]
+    },
+    "term": {
+      "group": "contract",
+      "title": {"ko": "계약 기간", "en": "Lease term (계약 기간)"},
+      "why": {
+        "ko": "주택 임대차 기간을 2년 미만으로 정해도 법은 2년으로 봅니다. 다만 임차인은 2년 미만으로 정한 기간이 유효하다고 주장할 수 있습니다 (주택임대차보호법 제4조).",
+        "en": "A housing lease with a term under 2 years is treated as a 2-year lease, but the tenant may choose to rely on the shorter term (Housing Lease Protection Act, 주택임대차보호법, Article 4)."
+      },
+      "action": {
+        "ok": {"ko": "이사와 보증금 반환 날짜가 맞는지 확인하세요.", "en": "Check that the dates fit your move and the return of the deposit."},
+        "caution": {"ko": "2년을 살 생각이라면 계약서에 2년으로 적어 달라고 하세요. 보증 가입에는 1년 이상의 계약이 필요합니다.", "en": "If you plan to stay for 2 years, ask for a written term of 2 years. The HUG guarantee needs a contract of at least 1 year."},
+        "high": {"ko": "계약 기간을 다시 확인하세요.", "en": "Check the term again."},
+        "unknown": {"ko": "계약서에 시작일과 종료일이 정확히 적혀 있는지 확인하세요.", "en": "Make sure the contract states the exact start and end dates."}
+      },
+      "sources": ["law", "hug_guarantee"]
+    },
+    "amounts": {
+      "group": "contract",
+      "title": {"ko": "계약금 + 중도금 + 잔금 = 보증금", "en": "Down payment (계약금) + interim payment (중도금) + balance (잔금) = deposit (보증금)"},
+      "why": {
+        "ko": "금액이 맞지 않으면 나중에 얼마를 냈는지, 얼마를 돌려받는지 다툼이 생길 수 있습니다.",
+        "en": "If the amounts do not add up, there can be a dispute later about how much you paid and how much you get back."
+      },
+      "action": {
+        "ok": {"ko": "돈은 임대인 본인 명의의 계좌로 보내고 영수증을 받으세요.", "en": "Pay only into an account in the landlord's own name, and keep the receipts."},
+        "caution": {"ko": "서명 전에 금액을 고쳐 달라고 하세요. 사진에서 잘못 읽은 숫자일 수도 있으니 원본과 비교하세요.", "en": "Ask to correct the amounts before you sign. A number may also have been misread from the photo, so compare it with the original."},
+        "high": {"ko": "금액을 다시 확인하세요.", "en": "Check the amounts again."},
+        "unknown": {"ko": "보증금과 각 지급 금액을 확인해 입력하세요.", "en": "Check the deposit and each payment, and fill them in."}
+      },
+      "sources": ["standard_contract"]
+    },
+    "schedule": {
+      "group": "contract",
+      "title": {"ko": "지급 일정과 입주일", "en": "Payment dates and move-in date (잔금일·입주일)"},
+      "why": {
+        "ko": "대항력은 집을 넘겨받고 전입신고를 한 다음 날부터 생깁니다. 입주하기 전에 잔금을 모두 내면 그 사이에 보호받지 못할 수 있습니다.",
+        "en": "Your protection against third parties (대항력) starts the day after you move in and register your address (전입신고). If you pay the whole balance (잔금) before you can move in, you may be unprotected in between."
+      },
+      "action": {
+        "ok": {"ko": "잔금을 내는 날 열쇠를 받고, 같은 날 전입신고와 확정일자를 받으세요.", "en": "Get the keys on the day you pay the balance, and on the same day register your address (전입신고) and get the fixed date stamp (확정일자)."},
+        "caution": {"ko": "잔금일과 입주일(열쇠를 받는 날)을 같은 날로 맞춰 달라고 하세요.", "en": "Ask to pay the balance on the same day you get the keys and move in."},
+        "high": {"ko": "일정을 다시 확인하세요.", "en": "Check the dates again."},
+        "unknown": {"ko": "잔금일과 입주일이 계약서에 적혀 있는지 확인하세요.", "en": "Check that the contract states the date of the balance and the move-in date."}
+      },
+      "sources": ["law", "hug_priority"]
+    },
+    "harmful_clause": {
+      "group": "clauses",
+      "title": {"ko": "임차인에게 불리할 수 있는 특약", "en": "Special clauses (특약) that may harm the tenant"},
+      "why": {
+        "ko": "전입신고·확정일자·보증 가입을 막는 특약은 보증금을 지키는 방법을 없앱니다. 주택임대차보호법에 어긋나고 임차인에게 불리한 약정은 효력이 없지만(제10조), 실제로 보호받지 못할 위험이 있습니다.",
+        "en": "A clause against registering your address (전입신고), getting a fixed date stamp (확정일자) or joining the guarantee takes away your protection. Terms that break the Housing Lease Protection Act and harm the tenant are void (Article 10), but in practice you may still end up unprotected."
+      },
+      "action": {
+        "ok": {"ko": "특약은 표현이 다양합니다. 모든 특약을 직접 읽어 보세요.", "en": "Clauses can be worded in many ways. Read all of them yourself."},
+        "caution": {"ko": "이 특약의 뜻을 전문가와 확인하고 삭제를 요청하세요.", "en": "Check the meaning of this clause with a professional and ask to remove it."},
+        "high": {"ko": "이 특약을 삭제하지 않으면 계약하지 않는 것이 안전합니다. 전문가와 확인하세요.", "en": "It is safer not to sign unless this clause is removed. Check it with a professional."},
+        "unknown": {"ko": "특약사항을 직접 확인하세요.", "en": "Check the special clauses yourself."}
+      },
+      "sources": ["law", "hug_clauses"]
+    },
+    "clause_no_new_mortgage": {
+      "group": "clauses",
+      "title": {"ko": "특약: 대항력이 생길 때까지 근저당 설정 금지", "en": "Clause (특약): no new mortgage until your protection starts"},
+      "why": {
+        "ko": "대항력은 전입신고 다음 날 생깁니다. 임대인이 잔금 날 바로 대출을 받으면 그 근저당이 보증금보다 앞설 수 있습니다. 법무부 표준계약서에도 이런 특약이 있습니다.",
+        "en": "Your protection (대항력) starts the day after you register your address (전입신고). If the landlord takes a loan on the day you pay, that mortgage (근저당) can come before your deposit. The Ministry of Justice's standard contract contains such a clause."
+      },
+      "action": {
+        "ok": {"ko": "특약의 날짜와 위반했을 때의 조건(해제·배상)을 확인하세요.", "en": "Check the date in the clause and what happens if it is broken (cancellation, damages)."},
+        "caution": {"ko": "이 특약을 넣어 달라고 하세요. 표현이 달라 찾지 못했을 수도 있으니 계약서를 확인하세요.", "en": "Ask to add this clause. It may also be worded differently and we missed it, so check the contract."},
+        "unknown": {"ko": "특약사항에 이 내용이 있는지 확인하세요.", "en": "Check whether the special clauses contain this."}
+      },
+      "sources": ["standard_contract", "law", "hug_priority"]
+    },
+    "clause_tax": {
+      "group": "clauses",
+      "title": {"ko": "특약: 국세·지방세 완납 확인", "en": "Clause (특약): proof that the landlord's taxes are paid"},
+      "why": {
+        "ko": "임대인이 세금을 내지 않으면 집이 압류될 수 있고, 일부 세금은 보증금보다 먼저 걷어 갑니다. 계약할 때 임대인은 납세증명서를 보여 주거나 미납 세금 열람에 동의해야 합니다 (주택임대차보호법 제3조의7).",
+        "en": "If the landlord owes taxes, the home can be seized, and some taxes are collected before your deposit. When you sign, the landlord must show tax payment certificates (납세증명서) or agree that you may look up unpaid taxes (Housing Lease Protection Act, Article 3-7)."
+      },
+      "action": {
+        "ok": {"ko": "국세와 지방세 납세증명서를 실제로 받아 발급일을 확인하세요.", "en": "Actually get the certificates for national (국세) and local taxes (지방세), and check their issue date."},
+        "caution": {"ko": "국세·지방세 납세증명서를 요청하고, 미납이 있으면 계약을 해제할 수 있다는 특약을 넣어 달라고 하세요.", "en": "Ask for the national and local tax certificates (국세·지방세 납세증명서), and for a clause that lets you cancel if taxes are unpaid."},
+        "unknown": {"ko": "납세증명서를 요청하세요.", "en": "Ask for the tax certificates (납세증명서)."}
+      },
+      "sources": ["law", "standard_contract"]
+    },
+    "clause_guarantee": {
+      "group": "clauses",
+      "title": {"ko": "특약: 보증 가입이 거절되면 계약 해제·계약금 반환", "en": "Clause (특약): cancel and get your money back if the guarantee is refused"},
+      "why": {
+        "ko": "HUG 전세보증금반환보증은 임대인이 보증금을 돌려주지 않을 때 대신 돌려줍니다. 집이나 임대인의 문제로 가입이 거절될 수 있는데, 그때 계약금을 돌려받으려면 특약이 필요합니다.",
+        "en": "The HUG deposit return guarantee (전세보증금반환보증) pays your deposit back if the landlord does not. It can be refused because of the home or the landlord. Then you need a clause to get your down payment (계약금) back."
+      },
+      "action": {
+        "ok": {"ko": "계약 전에 안심전세 앱이나 HUG에서 가입 가능 여부를 미리 확인하세요.", "en": "Before you sign, check in the Safe Jeonse app (안심전세 앱) or with HUG whether this home qualifies."},
+        "caution": {"ko": "'임차인의 잘못 없이 보증 가입이 거절되면 계약을 해제하고 계약금을 돌려준다'는 특약을 넣어 달라고 하세요.", "en": "Ask for this clause: \"If the guarantee is refused without the tenant's fault, the contract is cancelled and the down payment is returned.\""},
+        "unknown": {"ko": "특약사항에 이 내용이 있는지 확인하세요.", "en": "Check whether the special clauses contain this."}
+      },
+      "sources": ["hug_clauses", "hug_guarantee"]
+    },
+    "clause_mortgage_release": {
+      "group": "clauses",
+      "title": {"ko": "특약: 기존 근저당 말소", "en": "Clause (특약): delete the existing mortgage"},
+      "why": {
+        "ko": "등기부에 근저당이 있으면, 잔금과 동시에 갚고 말소한다는 약속이 계약서에 있어야 지키지 않았을 때 책임을 물을 수 있습니다.",
+        "en": "If the registry shows a mortgage (근저당), the contract should say that it is paid off and deleted (말소) when you pay the balance. Otherwise it is hard to hold the landlord to it."
+      },
+      "action": {
+        "ok": {"ko": "잔금 날 등기부를 다시 발급해 말소 접수를 확인하세요.", "en": "On the day you pay the balance, get a new registry extract and check that the deletion was filed."},
+        "caution": {"ko": "'잔금과 동시에 근저당을 말소하고, 지키지 않으면 계약은 무효로 하며 보증금을 돌려준다'는 특약을 넣어 달라고 하세요.", "en": "Ask for this clause: \"The mortgage is deleted when the balance is paid. If not, the contract is void and the deposit is returned.\""},
+        "unknown": {"ko": "특약사항에 이 내용이 있는지 확인하세요.", "en": "Check whether the special clauses contain this."}
+      },
+      "sources": ["hug_clauses", "hug_registry"]
+    }
+  },
+  "clause_rules": [
+    {
+      "check": "clause_no_new_mortgage",
+      "when": "always",
+      "all_of": [
+        "저당|담보|제한\\s*물권|권리\\s*(변동|설정)|등기부|대출",
+        "(하지|설정하지)\\s*(않|아니|못)|금지|할\\s*수\\s*없|유지|변동\\s*(이|사항)?\\s*없",
+        "전입|확정일자|익일|다음\\s*날|대항력|잔금|입주|인도"
+      ]
+    },
+    {
+      "check": "clause_tax",
+      "when": "always",
+      "all_of": ["국세|지방세|세금|체납|납세|조세", "증명|제시|제출|교부|확인|열람|해제|해지|없음|없다"]
+    },
+    {
+      "check": "clause_guarantee",
+      "when": "always",
+      "all_of": [
+        "보증\\s*보험|반환\\s*보증|주택도시보증|HUG|허그|SGI|보증\\s*(에)?\\s*가입",
+        "거절|거부|불가|안\\s*(될|되)|되지\\s*(않|아니|못)|못\\s*(할|하)|할\\s*수\\s*없",
+        "해제|해지|무효|계약금[^.]{0,20}반환|(반환|돌려)\\s*(한다|하기로|하여야|해야|준다|주기로)"
+      ]
+    },
+    {
+      "check": "clause_mortgage_release",
+      "when": "mortgage",
+      "all_of": ["저당|채권최고액|융자|대출|선순위", "말소|상환|감액"]
+    }
+  ],
+  "harmful_rules": [
+    {
+      "status": "high",
+      "pattern": "전입\\s*신고(?:(?!저당|담보|권리|설정|대출|임대인|보증|다음|익일|까지|이후|이전|전까지).){0,20}(하지\\s*(않|아니|못)|안\\s*(한다|함|하기)|금지|불가|할\\s*수\\s*없|미루|늦)",
+      "label": {"ko": "전입신고를 막거나 늦추는 특약일 수 있습니다", "en": "May forbid or delay registering your address (전입신고)"}
+    },
+    {
+      "status": "high",
+      "pattern": "확정일자(?:(?!저당|담보|권리|설정|대출|임대인|보증|다음|익일|까지|이후|이전|전까지).){0,20}(받지\\s*(않|아니|못)|안\\s*받|금지|불가|할\\s*수\\s*없|미루|늦)",
+      "label": {"ko": "확정일자를 막거나 늦추는 특약일 수 있습니다", "en": "May forbid or delay the fixed date stamp (확정일자)"}
+    },
+    {
+      "status": "caution",
+      "pattern": "(보증\\s*보험|반환\\s*보증|보증금\\s*반환\\s*채권|질권)(?:(?!해제|해지|무효|반환한다|경우|때에는|시\\s).){0,25}(가입하지\\s*(않|아니|못)|협조하지\\s*(않|아니)|금지|불가|할\\s*수\\s*없)(?!(.){0,20}(해제|해지|무효|반환))",
+      "label": {"ko": "보증 가입이나 보증금 채권의 양도·담보를 막는 특약일 수 있습니다", "en": "May block the deposit guarantee (보증) or the transfer of the deposit claim"}
+    },
+    {
+      "status": "caution",
+      "pattern": "(다음|새|신규|후속)\\s*(임차인|세입자)[^.]{0,30}(보증금)[^.]{0,20}(반환|지급|돌려)",
+      "label": {"ko": "다음 임차인이 들어와야 보증금을 돌려준다는 특약일 수 있습니다", "en": "May say that your deposit is only returned after a new tenant (다음 임차인) moves in"}
+    }
+  ],
+  "next_steps": [
+    {
+      "text": {"ko": "서명 직전과 잔금을 보내기 직전에 등기부등본을 다시 발급해 확인하세요.", "en": "Get a new registry extract (등기부등본) right before you sign and right before you pay the balance (잔금)."},
+      "sources": ["hug_registry"]
+    },
+    {
+      "text": {"ko": "이사한 날 바로 전입신고를 하고 확정일자를 받으세요. 대항력은 그 다음 날부터 생깁니다.", "en": "On the day you move in, register your address (전입신고) and get the fixed date stamp (확정일자). Your protection (대항력) starts the day after."},
+      "sources": ["law", "hug_priority"]
+    },
+    {
+      "text": {"ko": "신고 대상 주택이면 계약 후 30일 안에 임대차 신고를 하세요 (보증금 6천만 원 또는 월세 30만 원 초과, 일부 지역 제외). 대상인지 확인 필요.", "en": "If your lease must be reported, do it within 30 days of signing (deposit over KRW 60 million or rent over KRW 300,000; some areas are excluded). Check whether it applies to you (임대차 신고)."},
+      "sources": ["lease_report"]
+    },
+    {
+      "text": {"ko": "HUG 전세보증금반환보증에 가입할 수 있는지 계약 전에 확인하세요 (HUG 1566-9009).", "en": "Before you sign, check whether you can join the HUG deposit return guarantee (전세보증금반환보증, HUG 1566-9009)."},
+      "sources": ["hug_guarantee"]
+    }
+  ]
+}

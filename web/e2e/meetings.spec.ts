@@ -57,6 +57,26 @@ test("2. no upload without the consent of all participants, and no wrong file ty
   await expect(page.getByTestId("meeting-submit")).toBeDisabled();
 });
 
+test("2b. a colleague typed before the member list has loaded still becomes a member", async () => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/agent/recipients", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await openForm("느린 멤버 목록");
+  await page.getByTestId("participant-input").fill(user.fullName);
+  await page.getByTestId("participant-input").press("Enter");
+  await expect(page.getByTestId("participant")).toHaveText(/외부/); // not known yet
+  release();
+  await expect(page.getByTestId("participant")).toHaveText(/멤버/);
+  await page.unroute("**/agent/recipients");
+
+  // Back to the form that the next test fills in.
+  await openForm("12월 마케팅 회의");
+  await page.getByTestId("meeting-consent").click();
+});
+
 test("3. upload -> processing -> minutes with decisions and action items", async () => {
   await page.getByTestId("participant-input").fill(user.fullName); // a member
   await page.getByTestId("participant-input").press("Enter");

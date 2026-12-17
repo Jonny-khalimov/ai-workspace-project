@@ -38,6 +38,13 @@ uv run uvicorn app.main:app --reload --port 8000
 
 Check it: http://localhost:8000/health
 
+The lease checker (`/lease`, no login) needs `DATA_GO_KR_SERVICE_KEY`, `JUSO_CONFM_KEY` and
+`TURNSTILE_SECRET_KEY` in `api/.env` and `NEXT_PUBLIC_TURNSTILE_SITE_KEY` in `web/.env.local`. To try it
+without any key, start the API with `LLM_MODE=fake` and leave the site key empty. For Turnstile use
+Cloudflare's testing keys locally (the exact lines are in both `.env.example` files; production: see
+`DEPLOY.md` 2.7). Sample documents:
+`cd api && uv run python -m tests.fixtures.make_lease` (fictional; written to `api/tests/fixtures/`).
+
 The meeting assistant needs **ffmpeg** to read recordings (everything else works without it). Either
 install it (macOS: `brew install ffmpeg`), or run the API from its Docker image, which contains it:
 `docker compose --env-file web/.env.local up --build api` (add `LLM_MODE=real` in front for real models).

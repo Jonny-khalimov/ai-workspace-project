@@ -33,16 +33,19 @@ if (isProduction) {
 /** "http://127.0.0.1:54321/x" -> "http://127.0.0.1:54321" (CSP sources are origins). */
 const origin = (url: string) => new URL(url).origin;
 
+/** The bot check of the public /lease page: Cloudflare's script and its <iframe>. */
+const TURNSTILE = "https://challenges.cloudflare.com";
+
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`, // dev: React debugging uses eval
+  `script-src 'self' 'unsafe-inline' ${TURNSTILE}${isDev ? " 'unsafe-eval'" : ""}`, // dev: React debugging uses eval
   "style-src 'self' 'unsafe-inline'", // Tailwind / Base UI inline styles
   "img-src 'self' data: blob:",
   "font-src 'self'", // next/font serves the fonts from our own origin
   `media-src 'self' blob: ${origin(SUPABASE_URL)}`, // meeting audio: a signed Storage URL, or a fresh recording (blob:)
   // fetch / SSE: our API and Supabase (auth, direct upload of recordings). Dev: the hot-reload websocket.
   `connect-src 'self' ${origin(API_URL)} ${origin(SUPABASE_URL)}${isDev ? " ws: wss:" : ""}`,
-  `frame-src ${origin(SUPABASE_URL)}`, // the PDF preview is a signed Storage URL in an <iframe>
+  `frame-src ${origin(SUPABASE_URL)} ${TURNSTILE}`, // the PDF preview is a signed Storage URL in an <iframe>
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",

@@ -17,6 +17,9 @@ export default function Home() {
           Sign up
         </Button>
       </div>
+      <Link href="/lease" className="text-sm underline underline-offset-4">
+        전세·월세 계약서 위험 분석 / Lease contract checker (no login)
+      </Link>
     </main>
   );
 }
