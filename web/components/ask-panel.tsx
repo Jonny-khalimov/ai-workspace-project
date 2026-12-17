@@ -7,14 +7,23 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { useI18n } from "@/lib/i18n";
-import { askQuestion, leaseError } from "@/lib/lease/api";
-import { type Citation, pick, type SignedReport } from "@/lib/lease/types";
+import { type Locale, useI18n } from "@/lib/i18n";
+import { pick, type Text } from "@/lib/public-page";
 
+type Citation = { id: string; label: Text; page?: number | null };
 type Turn = { question: string; answer: string | null; citations: Citation[] };
+type ChatTurn = { role: "user" | "assistant"; text: string };
 
-/** A short chat about THIS report. It lives in this component: nothing is stored anywhere. */
-export function AskPanel({ signed }: { signed: SignedReport }) {
+/** A short chat about ONE report (lease or career). It lives in this component: nothing is stored anywhere. */
+export function AskPanel({
+  page,
+  onAsk,
+  errorText,
+}: {
+  page: "lease" | "career";
+  onAsk: (question: string, locale: Locale, history: ChatTurn[]) => Promise<{ answer: string; citations: Citation[] }>;
+  errorText: (err: unknown) => string;
+}) {
   const { t, locale } = useI18n();
   const [turns, setTurns] = useState<Turn[]>([]);
   const [text, setText] = useState("");
@@ -33,12 +42,12 @@ export function AskPanel({ signed }: { signed: SignedReport }) {
     setText("");
     setTurns([...turns, { question: question.trim(), answer: null, citations: [] }]);
     try {
-      const { answer, citations } = await askQuestion(signed, question.trim(), locale, history);
+      const { answer, citations } = await onAsk(question.trim(), locale, history);
       setTurns([...turns, { question: question.trim(), answer, citations }]);
     } catch (err) {
       setTurns(turns);
       setText(question);
-      setError(leaseError(err));
+      setError(errorText(err));
     }
   }
 
@@ -50,15 +59,15 @@ export function AskPanel({ signed }: { signed: SignedReport }) {
   return (
     <Card data-testid="ask-panel">
       <CardHeader>
-        <CardTitle>{t("lease.ask.title")}</CardTitle>
-        <CardDescription>{t("lease.ask.hint")}</CardDescription>
+        <CardTitle>{t(`${page}.ask.title`)}</CardTitle>
+        <CardDescription>{t(`${page}.ask.hint`)}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {turns.length === 0 && (
           <div className="flex flex-wrap gap-2">
             {(["example1", "example2", "example3"] as const).map((key) => (
-              <Button key={key} variant="outline" className="h-auto min-h-8 py-1.5 whitespace-normal" onClick={() => void ask(t(`lease.ask.${key}`))}>
-                {t(`lease.ask.${key}`)}
+              <Button key={key} variant="outline" className="h-auto min-h-8 py-1.5 whitespace-normal" onClick={() => void ask(t(`${page}.ask.${key}`))}>
+                {t(`${page}.ask.${key}`)}
               </Button>
             ))}
           </div>
@@ -95,7 +104,7 @@ export function AskPanel({ signed }: { signed: SignedReport }) {
           </p>
         )}
         <form onSubmit={submit} className="flex gap-2">
-          <Input className="h-10" value={text} maxLength={500} placeholder={t("lease.ask.placeholder")} aria-label={t("lease.ask.title")} onChange={(e) => setText(e.target.value)} data-testid="ask-input" />
+          <Input className="h-10" value={text} maxLength={500} placeholder={t(`${page}.ask.placeholder`)} aria-label={t(`${page}.ask.title`)} onChange={(e) => setText(e.target.value)} data-testid="ask-input" />
           <Button type="submit" className="h-10" disabled={busy || text.trim().length < 2} data-testid="ask-send">
             {t("lease.ask.send")}
           </Button>

@@ -1,6 +1,6 @@
 "use client";
 
-import { KeyRound, LogIn, LogOut, MailCheck, MailX, Mic, MicOff, TriangleAlert, UserMinus, UserPlus } from "lucide-react";
+import { KeyRound, LogIn, LogOut, MailCheck, MailX, Mic, MicOff, TriangleAlert, UserMinus, UserPlus, UserSearch, UserX } from "lucide-react";
 import Link from "next/link";
 
 import { Badge } from "@/components/ui/badge";
@@ -21,6 +21,8 @@ const ICONS: Record<ActivityType, typeof LogIn> = {
   key_revoked: KeyRound,
   meeting_processed: Mic,
   meeting_failed: MicOff,
+  applicants_processed: UserSearch,
+  applicants_failed: UserX,
 };
 
 /** One event, used by the bell (compact) and the activity page. Failures are red, with the reason. */
@@ -49,6 +51,11 @@ export function ActivityItem({ event, compact = false }: { event: ActivityEvent;
         {event.meeting_id && (
           <Link href={withTeam(`/workspace/meetings/${event.meeting_id}`)} className="w-fit text-primary hover:underline">
             {event.meeting_title}
+          </Link>
+        )}
+        {event.opening_id && (
+          <Link href={withTeam(`/workspace/hiring/${event.opening_id}`)} className="w-fit text-primary hover:underline">
+            {event.opening_title}
           </Link>
         )}
         {reason && (

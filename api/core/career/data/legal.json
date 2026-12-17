@@ -1,0 +1,103 @@
+{
+  "reviewed_on": "2026-12-17",
+  "sources": {
+    "fair_hiring_act": {
+      "title": {"ko": "채용절차의 공정화에 관한 법률 (법률 제17326호, 2020.5.26 시행)", "en": "Fair Hiring Procedure Act (채용절차법), Act No. 17326, in force since 26 May 2020"},
+      "url": "https://www.law.go.kr/법령/채용절차의공정화에관한법률"
+    },
+    "fair_hiring_decree": {
+      "title": {"ko": "채용절차의 공정화에 관한 법률 시행령 (대통령령 제29963호, 2019.7.17 시행)", "en": "Enforcement Decree of the Fair Hiring Procedure Act, Presidential Decree No. 29963, in force since 17 July 2019"},
+      "url": "https://www.law.go.kr/법령/채용절차의공정화에관한법률시행령"
+    },
+    "pipa": {
+      "title": {"ko": "개인정보 보호법 (법률 제21445호, 2026.9.11 시행)", "en": "Personal Information Protection Act (개인정보 보호법), Act No. 21445, in force since 11 September 2026"},
+      "url": "https://www.law.go.kr/법령/개인정보보호법"
+    },
+    "ai_act": {
+      "title": {"ko": "인공지능 발전과 신뢰 기반 조성 등에 관한 기본법 (법률 제21311호, 2026.7.21 시행)", "en": "AI Framework Act (인공지능기본법), Act No. 21311, this version in force since 21 July 2026"},
+      "url": "https://www.law.go.kr/법령/인공지능발전과신뢰기반조성등에관한기본법"
+    },
+    "ai_decree": {
+      "title": {"ko": "인공지능기본법 시행령 (대통령령 제36580호, 2026.8.20 시행)", "en": "Enforcement Decree of the AI Framework Act, Presidential Decree No. 36580, in force since 20 August 2026"},
+      "url": "https://www.law.go.kr/법령/인공지능발전과신뢰기반조성등에관한기본법시행령"
+    },
+    "equal_employment": {
+      "title": {"ko": "남녀고용평등과 일ㆍ가정 양립 지원에 관한 법률 (법률 제21700호, 2026.11.27 시행)", "en": "Equal Employment Opportunity Act (남녀고용평등법), Act No. 21700, in force since 27 November 2026"},
+      "url": "https://www.law.go.kr/법령/남녀고용평등과일ㆍ가정양립지원에관한법률"
+    },
+    "age_discrimination": {
+      "title": {"ko": "고용상 연령차별금지 및 고령자고용촉진에 관한 법률 (법률 제18921호, 2022.6.10 시행)", "en": "Act on the Prohibition of Age Discrimination in Employment (고령자고용법), Act No. 18921, in force since 10 June 2022"},
+      "url": "https://www.law.go.kr/법령/고용상연령차별금지및고령자고용촉진에관한법률"
+    },
+    "employment_policy": {
+      "title": {"ko": "고용정책 기본법 (법률 제21065호, 2026.1.2 시행)", "en": "Framework Act on Employment Policy (고용정책 기본법), Act No. 21065, in force since 2 January 2026"},
+      "url": "https://www.law.go.kr/법령/고용정책기본법"
+    }
+  },
+  "rules": {
+    "blind_fields": {
+      "enforced_by": "core/career/privacy.py (blind=True) before every AI call; the values are not stored",
+      "articles": [["fair_hiring_act", "제4조의3"], ["employment_policy", "제7조제1항"], ["equal_employment", "제7조"], ["age_discrimination", "제4조의4"], ["pipa", "제16조제1항"], ["pipa", "제23조"]],
+      "text": {
+        "ko": "용모·키·체중, 출신지역, 혼인 여부, 재산, 가족의 학력·직업·재산은 직무에 필요하지 않으면 요구하거나 수집할 수 없습니다(상시 30명 이상 사업장). 성별, 신앙, 연령, 출신학교, 임신, 병력 등을 이유로 한 차별도 금지됩니다. 그래서 이 정보는 AI 분석 전에 지우고 저장하지 않습니다.",
+        "en": "Employers with 30 or more workers may not ask for or collect appearance, height, weight, region of origin (출신지역), marital status, assets, or the family's education, jobs and assets, unless the job needs it. Discrimination by sex, religion, age, school attended (출신학교), pregnancy or medical history is prohibited too. So we remove this data before any AI step and do not store it."
+      }
+    },
+    "resident_number": {
+      "enforced_by": "core/security/pii.py and core/career/privacy.py",
+      "articles": [["pipa", "제24조의2제1항"]],
+      "text": {
+        "ko": "주민등록번호는 법령에 근거가 있을 때만 처리할 수 있습니다. 이력서에 있으면 읽는 즉시 지웁니다.",
+        "en": "Resident registration numbers (주민등록번호) may only be processed where a law allows it. If a resume contains one, it is removed as soon as the file is read."
+      }
+    },
+    "document_return": {
+      "enforced_by": "reminder on the opening page; HIRING_RETENTION_DAYS must be 14 to 180",
+      "articles": [["fair_hiring_act", "제11조"], ["fair_hiring_decree", "제2조제1항"], ["fair_hiring_decree", "제4조"]],
+      "text": {
+        "ko": "불합격한 지원자가 채용서류 반환을 청구하면 14일 이내에 돌려줘야 합니다. 청구기간은 채용 여부가 확정된 날 이후 14일~180일 사이에서 회사가 정하고, 채용 여부가 확정되기 전에 지원자에게 알려야 합니다. 홈페이지나 전자우편으로 받은 서류와 지원자가 스스로 낸 서류는 반환 대상이 아닙니다. 청구기간이 지나면 파기해야 합니다.",
+        "en": "If an applicant who was not hired asks for their hiring documents (채용서류) back, return them within 14 days. The company sets the claim period, between 14 and 180 days after the hiring decision, and must tell applicants before that decision. Documents received through a website or by email, or sent without being asked for, do not have to be returned. After the claim period they must be destroyed."
+      }
+    },
+    "result_notice": {
+      "enforced_by": "reminder on the opening page (the tool never emails applicants)",
+      "articles": [["fair_hiring_act", "제10조"]],
+      "text": {
+        "ko": "채용 대상자를 확정하면 지체 없이 지원자에게 채용 여부를 알려야 합니다. 이 도구는 지원자에게 메일을 보내지 않으니 담당자가 직접 알려 주세요.",
+        "en": "Once you have decided whom to hire, tell the applicants their result without delay. This tool never emails applicants, so please do it yourself."
+      }
+    },
+    "retention": {
+      "enforced_by": "HIRING_RETENTION_DAYS and public.purge_expired_applicants()",
+      "articles": [["pipa", "제21조제1항"], ["fair_hiring_act", "제11조제4항"]],
+      "text": {
+        "ko": "필요 없어진 개인정보는 지체 없이 파기해야 합니다. 공고를 마감하고 설정한 기간이 지나면 지원자 데이터가 자동으로 삭제됩니다.",
+        "en": "Personal data must be destroyed without delay once it is no longer needed. Applicant data is deleted automatically a set number of days after the opening is closed."
+      }
+    },
+    "ai_transparency": {
+      "enforced_by": "notice on /career and /workspace/hiring before use, AI label on the results",
+      "articles": [["ai_act", "제2조제4호사목"], ["ai_act", "제31조제1항"], ["ai_act", "제31조제2항"], ["ai_decree", "제23조"]],
+      "text": {
+        "ko": "채용에 관한 판단·평가에 쓰는 AI는 법에서 정한 고영향 인공지능 영역입니다. AI 서비스를 제공하는 사업자는 고영향 또는 생성형 AI를 사용한다는 사실을 이용자에게 미리 알리고, 생성형 AI의 결과물에는 AI가 만들었다고 표시해야 합니다.",
+        "en": "AI used to judge or evaluate people in hiring (채용) is a high-impact area (고영향 인공지능) under the law. The provider must tell users in advance that the service uses high-impact or generative AI, and must label generated results as made by AI."
+      }
+    },
+    "human_oversight": {
+      "enforced_by": "no reject action, no automatic decision and no emails anywhere; banner on every result",
+      "articles": [["ai_act", "제34조제1항제4호"], ["ai_decree", "제27조"], ["pipa", "제37조의2"]],
+      "text": {
+        "ko": "고영향 AI를 제공하는 사업자는 사람이 AI를 관리·감독하도록 해야 합니다. 완전히 자동화된 결정이 권리나 의무에 중대한 영향을 주면, 지원자는 법이 정한 예외가 아닌 한 그 결정을 거부할 수 있고 설명도 요구할 수 있습니다. 그래서 이 도구는 합격·불합격을 정하지 않고, 최종 판단은 담당자가 합니다.",
+        "en": "Providers of high-impact AI must have people manage and supervise it. If a fully automated decision (자동화된 결정) seriously affects an applicant's rights or duties, they may refuse it, apart from the exceptions in the law, and may ask for an explanation. So this tool never accepts or rejects anyone: a person makes the final decision."
+      }
+    },
+    "applicant_consent": {
+      "enforced_by": "confirmation required for every upload (applicants.consent_confirmed_by)",
+      "articles": [["pipa", "제28조의8제1항"], ["pipa", "제16조"]],
+      "text": {
+        "ko": "이력서 내용은 이름과 연락처 등을 지운 뒤 해외 AI 서비스(Google Gemini, Groq)로 전송됩니다. 개인정보를 국외로 이전하려면 별도 동의 등 법에서 정한 근거가 필요합니다. 올리기 전에 지원자에게 알리고 동의를 받았는지 확인하세요.",
+        "en": "Resume text is sent to AI services abroad (Google Gemini, Groq) after names, contact details and similar data are removed. Moving personal data abroad needs a legal basis, such as separate consent. Before you upload, make sure applicants were told and agreed."
+      }
+    }
+  }
+}

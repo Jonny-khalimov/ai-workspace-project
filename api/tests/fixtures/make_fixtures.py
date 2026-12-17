@@ -118,8 +118,7 @@ def _hwpx_paragraph(text: str, style: str = "0") -> str:
     return f'<hp:p id="0" paraPrIDRef="0" styleIDRef="{style}"><hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run></hp:p>'
 
 
-def make_hwpx() -> bytes:
-    """A minimal valid HWPX: mimetype (stored first), manifest, header (styles), one section."""
+def _hwpx_table(table: list[list[str]]) -> str:
     rows = "".join(
         "<hp:tr>"
         + "".join(
@@ -128,22 +127,28 @@ def make_hwpx() -> bytes:
             for c, cell in enumerate(row)
         )
         + "</hp:tr>"
-        for r, row in enumerate(TABLE)
+        for r, row in enumerate(table)
     )
-    table = (
+    return (
         '<hp:p id="0" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0">'
-        f'<hp:tbl rowCnt="{len(TABLE)}" colCnt="3">{rows}</hp:tbl>'
+        f'<hp:tbl rowCnt="{len(table)}" colCnt="{len(table[0])}">{rows}</hp:tbl>'
         "</hp:run></hp:p>"
     )
-    section = (
-        f'<?xml version="1.0" encoding="UTF-8"?><hs:sec {_HWPX_NS}>'
-        + _hwpx_paragraph("연차휴가 운영 지침", style="1")
-        + _hwpx_paragraph("이 지침은 회사의 연차휴가 사용 기준을 설명합니다.")
-        + _hwpx_paragraph("모든 직원은 근로기준법에 따라 유급휴가를 받습니다.")
-        + table
-        + _hwpx_paragraph("□ 연차는 사용 3일 전까지 신청합니다.")
-        + "</hs:sec>"
-    )
+
+
+def make_hwpx() -> bytes:
+    return hwpx_file("연차휴가 운영 지침", [
+        _hwpx_paragraph("연차휴가 운영 지침", style="1"),
+        _hwpx_paragraph("이 지침은 회사의 연차휴가 사용 기준을 설명합니다."),
+        _hwpx_paragraph("모든 직원은 근로기준법에 따라 유급휴가를 받습니다."),
+        _hwpx_table(TABLE),
+        _hwpx_paragraph("□ 연차는 사용 3일 전까지 신청합니다."),
+    ])
+
+
+def hwpx_file(title: str, body: list[str]) -> bytes:
+    """A minimal valid HWPX: mimetype (stored first), manifest, header (styles), one section."""
+    section = f'<?xml version="1.0" encoding="UTF-8"?><hs:sec {_HWPX_NS}>' + "".join(body) + "</hs:sec>"
     header = (
         f'<?xml version="1.0" encoding="UTF-8"?><hh:head {_HWPX_NS} version="1.4" secCnt="1">'
         "<hh:refList><hh:styles itemCnt=\"2\">"
@@ -154,7 +159,7 @@ def make_hwpx() -> bytes:
     content_hpf = (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<opf:package xmlns:opf="http://www.idpf.org/2007/opf/" version="" unique-identifier="" id="">'
-        "<opf:metadata><opf:title>연차휴가 운영 지침</opf:title><opf:language>ko</opf:language></opf:metadata>"
+        f"<opf:metadata><opf:title>{title}</opf:title><opf:language>ko</opf:language></opf:metadata>"
         "<opf:manifest>"
         '<opf:item id="header" href="Contents/header.xml" media-type="application/xml"/>'
         '<opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/>'

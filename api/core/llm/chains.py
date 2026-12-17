@@ -74,6 +74,7 @@ def build_chains(
     vision_extract: read the pages of a document into JSON (Feature 4). Vision AND JSON models only:
             lite first (500 requests per day), flash last (20 per day). No Groq model sees images.
     lease:  the same order as translate: the public lease page must not use up flash's 20 requests.
+    career: the same order again, for the career page and the HR tool (Feature 5).
     """
 
     def refs(provider: str) -> list[ModelRef]:
@@ -107,6 +108,7 @@ def build_chains(
         "minutes": big_json,
         "vision_extract": [r for r in big_json if r.spec.supports_vision],
         "lease": big_json,
+        "career": big_json,
         "guard": special(guard, stt=False),
         "stt": special(stt, stt=True),
     }

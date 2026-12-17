@@ -9,6 +9,7 @@ A portfolio platform with a shared AI core and three products:
 1. **Document assistant**: RAG + agents over company documents (login required)
 2. **Meeting assistant**: audio → Korean meeting minutes + action items (login required)
 3. **Lease contract checker**: 전세/월세 contract risk analysis (public page)
+4. **Career assistant**: resume and portfolio check for job seekers (public page) and a blind-mode hiring tool (company workspace)
 
 ## Stack
 
@@ -44,6 +45,12 @@ without any key, start the API with `LLM_MODE=fake` and leave the site key empty
 Cloudflare's testing keys locally (the exact lines are in both `.env.example` files; production: see
 `DEPLOY.md` 2.7). Sample documents:
 `cd api && uv run python -m tests.fixtures.make_lease` (fictional; written to `api/tests/fixtures/`).
+
+The career assistant has two front doors: `/career` (public, no login; needs `TURNSTILE_SECRET_KEY` like the
+lease page) and `/workspace/hiring` (admins, and members with the hiring permission from Team management).
+`GITHUB_TOKEN` is optional. Fictional resumes and job postings:
+`cd api && uv run python -m tests.fixtures.make_career`. Fairness pairs and quality check (offline; `--live`
+uses real models): `cd api && uv run python -m evals.career_bias.run`.
 
 The meeting assistant needs **ffmpeg** to read recordings (everything else works without it). Either
 install it (macOS: `brew install ffmpeg`), or run the API from its Docker image, which contains it:

@@ -1,9 +1,8 @@
 /** The API's shapes (api/apps/lease/schemas.py). Every text comes in both languages. */
 
-import type { Locale } from "@/lib/i18n";
+import type { Text } from "@/lib/public-page";
 
-export type Text = { ko: string; en: string };
-export const pick = (text: Text, locale: Locale) => text[locale];
+export { pick, type Text } from "@/lib/public-page";
 
 export type LeaseType = "jeonse" | "wolse" | "banjeonse";
 export type BuildingType = "apartment" | "villa" | "officetel" | "detached" | "other";

@@ -12,6 +12,7 @@ PUT    /teams/{id}/members/{user_id}   add a member      (admin)
 DELETE /teams/{id}/members/{user_id}   remove a member   (admin)
 GET    /members                        everyone in my organization (admin)
 PATCH  /members/{user_id}/role         admin / member    (admin)
+PATCH  /members/{user_id}/hiring       hiring permission (admin)
 """
 
 from datetime import datetime
@@ -59,6 +60,11 @@ class MemberOut(BaseModel):
     role: Literal["admin", "member"]
     team_ids: list[UUID]
     created_at: datetime
+    can_hire: bool = False  # the permission itself; admins may hire without it
+
+
+class HiringPermission(BaseModel):
+    allowed: bool
 
 
 class RoleChange(BaseModel):
@@ -196,6 +202,16 @@ async def change_role(user_id: UUID, body: RoleChange, user: User, pool: Pool) -
     try:
         async with user_connection(pool, user.claims) as conn:
             await conn.execute("select public.set_member_role(%s, %s)", (user_id, body.role))
+    except psycopg.Error as exc:
+        raise_db_error(exc)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.patch("/members/{user_id}/hiring", status_code=status.HTTP_204_NO_CONTENT)
+async def change_hiring_permission(user_id: UUID, body: HiringPermission, user: User, pool: Pool) -> Response:
+    try:
+        async with user_connection(pool, user.claims) as conn:
+            await conn.execute("select public.set_hiring_permission(%s, %s)", (user_id, body.allowed))
     except psycopg.Error as exc:
         raise_db_error(exc)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

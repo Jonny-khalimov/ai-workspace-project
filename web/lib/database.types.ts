@@ -163,14 +163,14 @@ isOneToOne: false
                   ]
                 },"profiles": {
                   Row: {
-                    "answer_language": string,"created_at": string,"full_name": string | null,"id": string,"org_id": string,"role": string
+                    "answer_language": string,"can_hire": boolean,"created_at": string,"full_name": string | null,"id": string,"org_id": string,"role": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "answer_language"?: string,"created_at"?: string,"full_name"?: string | null,"id": string,"org_id": string,"role"?: string
+                    "answer_language"?: string,"can_hire"?: boolean,"created_at"?: string,"full_name"?: string | null,"id": string,"org_id": string,"role"?: string
                   }
                   Update: {
-                    "answer_language"?: string,"created_at"?: string,"full_name"?: string | null,"id"?: string,"org_id"?: string,"role"?: string
+                    "answer_language"?: string,"can_hire"?: boolean,"created_at"?: string,"full_name"?: string | null,"id"?: string,"org_id"?: string,"role"?: string
                   }
                   Relationships: [
                     {

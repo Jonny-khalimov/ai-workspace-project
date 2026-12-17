@@ -17,6 +17,17 @@ export const LEASE_FILES = {
   safePage: fixture("전세계약서-안전-generated.jpg"),
 };
 
+/** Fictional resumes and job postings from api/tests/fixtures/make_career.py. */
+export const CAREER_FILES = {
+  backend: fixture("이력서-백엔드-generated.pdf"),
+  frontend: fixture("이력서-프론트엔드-generated.docx"),
+  ai: fixture("이력서-AI-generated.hwpx"),
+  postingPicture: fixture("채용공고-백엔드-generated.png"),
+  postingText: fixture("채용공고-백엔드-generated.txt"),
+  letter: fixture("자기소개서-generated.docx"),
+  design: fixture("포트폴리오-디자인-generated.pdf"),
+};
+
 /** Test-only password (local Supabase rule: 8+ characters, letters and digits). */
 export const PASSWORD = "e2e-test-pass-123";
 

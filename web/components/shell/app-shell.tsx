@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  UserSearch,
   Users,
 } from "lucide-react";
 import Link from "next/link";
@@ -48,13 +49,14 @@ import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 import { type AnswerLanguage, useWorkspace } from "@/lib/workspace";
 
-type NavItem = { href: string; label: MessageKey; icon: typeof MessagesSquare; adminOnly?: boolean };
+type NavItem = { href: string; label: MessageKey; icon: typeof MessagesSquare; adminOnly?: boolean; hiringOnly?: boolean };
 
 const NAV: NavItem[] = [
   { href: "/workspace/chat", label: "nav.chat", icon: MessagesSquare },
   { href: "/workspace/search", label: "nav.search", icon: Search },
   { href: "/workspace/documents", label: "nav.documents", icon: FileText },
   { href: "/workspace/meetings", label: "nav.meetings", icon: Mic },
+  { href: "/workspace/hiring", label: "nav.hiring", icon: UserSearch, hiringOnly: true },
   { href: "/workspace/teams", label: "nav.teams", icon: Users, adminOnly: true },
   { href: "/workspace/admin", label: "nav.dashboard", icon: LayoutDashboard, adminOnly: true },
   { href: "/workspace/activity", label: "nav.activity", icon: Bell },
@@ -168,7 +170,7 @@ function NavLinks({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
   const pathname = usePathname();
   return (
     <nav className="flex flex-1 flex-col gap-1 p-2" aria-label={t("nav.main")}>
-      {NAV.filter((item) => !item.adminOnly || me.role === "admin").map((item) => {
+      {NAV.filter((item) => (!item.adminOnly || me.role === "admin") && (!item.hiringOnly || me.canHire)).map((item) => {
         const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
         const Icon = item.icon;
         return (

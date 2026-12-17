@@ -12,6 +12,8 @@ export type Member = {
   email: string | null;
   role: Role;
   team_ids: string[];
+  /** The "hiring" permission (admins always have access). */
+  can_hire: boolean;
   created_at: string;
 };
 
@@ -54,6 +56,9 @@ export const removeMember = (teamId: string, userId: string) =>
 export const listMembers = () => api<Member[]>("/members");
 export const changeRole = (userId: string, role: Role) =>
   api<void>(`/members/${userId}/role`, { method: "PATCH", json: { role } });
+
+export const setHiring = (userId: string, allowed: boolean) =>
+  api<void>(`/members/${userId}/hiring`, { method: "PATCH", json: { allowed } });
 
 export const listWorkerKeys = () => api<WorkerKey[]>("/worker-keys");
 export const createWorkerKey = (body: NewWorkerKey) =>

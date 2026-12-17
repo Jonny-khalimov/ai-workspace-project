@@ -170,7 +170,7 @@ That keeps us at ≤ 6 active secret versions (free tier: 6 versions + 10,000 ac
 | `GEMINI_API_KEY` | yes |
 | `GROQ_API_KEY` | recommended (fallback + Prompt Guard) |
 | `METRICS_TOKEN` | yes (a long random string, protects `GET /metrics`) |
-| `TURNSTILE_SECRET_KEY` | yes for `/lease` (the REAL key, see 2.7; without it only the lease checker answers "not available") |
+| `TURNSTILE_SECRET_KEY` | yes for `/lease` and `/career` (the REAL key, see 2.7; without it these two pages answer "not available") |
 | `LANGFUSE_SECRET_KEY` | optional (also set `LANGFUSE_PUBLIC_KEY` as an env var) |
 | `SMTP_PASSWORD` | optional (only with `EMAIL_PROVIDER=smtp`; a Gmail App Password) |
 | `RESEND_API_KEY` | optional (only with `EMAIL_PROVIDER=resend`) |
@@ -314,7 +314,7 @@ gcloud run services update ai-workspace-api --region=$REGION --image=<new image>
 Gmail allows about 500 recipients a day, and the sender is always your Gmail address. The password
 is only sent after TLS is up with a checked certificate; it is never logged, nor are mail bodies.
 
-### 2.7 Turnstile keys (bot check of the public page `/lease`)
+### 2.7 Turnstile keys (bot check of the public pages `/lease` and `/career`)
 
 Two pairs of keys. A pair always belongs together: a real secret refuses the token of a testing
 site key, and a testing secret refuses real tokens.

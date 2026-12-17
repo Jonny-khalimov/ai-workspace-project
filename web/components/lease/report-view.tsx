@@ -5,15 +5,16 @@ import Link from "next/link";
 import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
 
-import { AskPanel } from "@/components/lease/ask-panel";
+import { AskPanel } from "@/components/ask-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { uploadDocument } from "@/lib/documents";
 import { type Locale, useI18n } from "@/lib/i18n";
-import { exportReport, leaseError, optionalToken } from "@/lib/lease/api";
+import { askQuestion, exportReport, leaseError } from "@/lib/lease/api";
 import { formatWon } from "@/lib/lease/format";
 import { type Check, pick, type Report, type SignedReport, type Status } from "@/lib/lease/types";
+import { optionalToken, saveFile } from "@/lib/public-page";
 import { listTeams } from "@/lib/teams";
 import { cn } from "@/lib/utils";
 
@@ -81,7 +82,7 @@ export function ReportView({ signed, redacted, children }: { signed: SignedRepor
         </CardContent>
       </Card>
 
-      <AskPanel signed={signed} />
+      <AskPanel page="lease" onAsk={(...args) => askQuestion(signed, ...args)} errorText={leaseError} />
 
       <details className="rounded-xl border p-4" data-testid="report-facts">
         <summary className="cursor-pointer font-medium">{t("lease.report.facts")}</summary>
@@ -215,15 +216,6 @@ function Deals({ report }: { report: Report }) {
   );
 }
 
-function download(file: File) {
-  const url = URL.createObjectURL(file);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = file.name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
-
 function Downloads({ signed, redacted }: { signed: SignedReport; redacted: Blob[] }) {
   const { t, locale } = useI18n();
   const [busy, setBusy] = useState<"pdf" | "docx" | "save" | null>(null);
@@ -245,7 +237,7 @@ function Downloads({ signed, redacted }: { signed: SignedReport; redacted: Blob[
     }
   }
 
-  const get = (format: "pdf" | "docx", language: Locale) => run(format, async () => download(await exportReport(signed, format, language)));
+  const get = (format: "pdf" | "docx", language: Locale) => run(format, async () => saveFile(await exportReport(signed, format, language)));
 
   // The normal private upload of Feature 2, with its own checks and RLS. Nothing is saved without this click.
   const save = () =>

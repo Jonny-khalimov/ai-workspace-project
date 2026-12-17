@@ -271,6 +271,46 @@ class Settings(BaseSettings):
     lease_market_months: int = 12
     lease_market_cache_hours: int = 24
 
+    # --- Career assistant (Feature 5): the public page /career and the HR tool /workspace/hiring ---
+    # One analysis = 7 to 9 LLM calls of the shared free quota (500 per day and model).
+    career_analyses_per_day_ip: int = 3
+    career_analyses_per_day_user: int = 10  # logged-in users
+    career_analyses_per_day_total: int = 40  # everybody together
+    career_questions_per_day_ip: int = 20
+    career_questions_per_day_user: int = 40
+    career_questions_per_day_total: int = 200
+    career_exports_per_hour_ip: int = 20
+    career_attempts_per_minute_ip: int = 10  # submits, also the ones that Turnstile refuses
+    career_session_hours: int = 3  # how long a report can be asked about and downloaded
+    career_max_file_mb: int = 8
+    career_max_total_mb: int = 18
+    career_max_posting_images: int = 4
+    career_max_text_chars: int = 12_000  # a pasted posting or 자기소개서
+    # The match score: shares of the total. A part that the posting does not ask for is left out.
+    career_weight_required: float = Field(default=0.55, ge=0, le=1)
+    career_weight_preferred: float = Field(default=0.20, ge=0, le=1)
+    career_weight_experience: float = Field(default=0.15, ge=0, le=1)
+    career_weight_education: float = Field(default=0.10, ge=0, le=1)
+    career_listed_only_score: float = Field(default=0.6, ge=0, le=1)  # a skill that is only in the list of skills
+    # Portfolio review
+    github_token: SecretStr | None = None  # optional: 5000 instead of 60 GitHub requests per hour
+    portfolio_max_links: int = 5
+    portfolio_max_repos: int = 3
+    portfolio_max_sites: int = 2
+    portfolio_max_site_pages: int = 3
+    portfolio_max_pdf_pages: int = 8
+    portfolio_fetch_timeout_s: float = 8.0
+    portfolio_fetch_max_kb: int = 500
+    # HR tool
+    hiring_max_resumes_per_upload: int = 10
+    hiring_uploads_per_hour: int = 100  # resumes per user
+    hiring_worker_poll_s: float = 3.0
+    hiring_job_max_attempts: int = 3
+    hiring_job_stale_s: int = 600
+    # Days after an opening is closed until its applicants are deleted. 채용절차법 시행령 제4조: the period in
+    # which applicants may ask for their documents must be between 14 and 180 days.
+    hiring_retention_days: int = Field(default=180, ge=14, le=180)
+
     # --- Semantic answer cache (Step 8) ---
     semantic_cache_enabled: bool = True
     semantic_cache_threshold: float = 0.95  # cosine similarity of the standalone-query embeddings
@@ -295,7 +335,7 @@ class Settings(BaseSettings):
     @field_validator(
         "gemini_api_key", "groq_api_key", "openrouter_api_key",
         "langfuse_public_key", "langfuse_secret_key", "resend_api_key", "smtp_password", "metrics_token",
-        "data_go_kr_service_key", "juso_confm_key", "turnstile_secret_key",
+        "data_go_kr_service_key", "juso_confm_key", "turnstile_secret_key", "github_token",
         mode="before",
     )
     @classmethod

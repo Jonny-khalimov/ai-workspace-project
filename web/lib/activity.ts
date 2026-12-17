@@ -14,6 +14,8 @@ export const ACTIVITY_TYPES = [
   "key_revoked",
   "meeting_processed",
   "meeting_failed",
+  "applicants_processed",
+  "applicants_failed",
 ] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
 
@@ -38,6 +40,9 @@ export type ActivityEvent = {
   /** meeting_processed / meeting_failed; null when the meeting was deleted or is private. */
   meeting_id: string | null;
   meeting_title: string | null;
+  /** applicants_processed / applicants_failed; null when the opening was deleted. */
+  opening_id: string | null;
+  opening_title: string | null;
 };
 
 export type ActivityFilters = {

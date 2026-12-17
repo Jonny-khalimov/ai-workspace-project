@@ -13,7 +13,6 @@ import httpx
 logger = logging.getLogger(__name__)
 
 VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
-ACTION = "lease"
 FAKE_TOKEN = "fake-turnstile-ok"  # noqa: S105 (LLM_MODE=fake only: CI and E2E tests work offline)
 # What Cloudflare's testing site keys always hand out. Real secret keys refuse it.
 DUMMY_TOKEN = "XXXX.DUMMY.TOKEN.XXXX"  # noqa: S105
@@ -27,8 +26,9 @@ class Verifier(Protocol):
 
 
 class TurnstileVerifier:
-    def __init__(self, secret: str, client: httpx.AsyncClient | None = None) -> None:
-        self._secret = secret
+    def __init__(self, secret: str, action: str, client: httpx.AsyncClient | None = None) -> None:
+        """`action`: the page the token was made for ("lease", "career"). A token of one page is no good on another."""
+        self._secret, self._action = secret, action
         self._client = client or httpx.AsyncClient(timeout=8.0)
 
     async def aclose(self) -> None:
@@ -44,7 +44,7 @@ class TurnstileVerifier:
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("turnstile_unavailable error=%s", type(exc).__name__)
             return "unavailable"  # closed, not open: without a check there is no analysis
-        if body.get("success") is True and body.get("action") in (ACTION, "", None):
+        if body.get("success") is True and body.get("action") in (self._action, "", None):
             return "ok"
         codes = [str(c)[:40] for c in body.get("error-codes", [])][:5]
         logger.warning("turnstile_refused codes=%s", codes)

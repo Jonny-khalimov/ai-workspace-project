@@ -20,6 +20,8 @@ export type Me = {
   email: string | null;
   fullName: string | null;
   role: "admin" | "member";
+  /** Admins, and members with the "hiring" permission. The API and RLS check it again. */
+  canHire: boolean;
   orgName: string;
   answerLanguage: AnswerLanguage;
 };

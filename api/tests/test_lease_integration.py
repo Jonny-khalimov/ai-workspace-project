@@ -19,7 +19,7 @@ from app.config import Settings
 from app.main import app
 from apps.lease.router import get_lease_service
 from apps.lease.service import LeaseService
-from apps.lease.turnstile import FAKE_TOKEN, TurnstileVerifier
+from core.security.turnstile import FAKE_TOKEN, TurnstileVerifier
 from core.llm.gateway import LLMGateway
 from tests.conftest import SignedUpUser
 from tests.fixtures.make_lease import risky_contract_pages, risky_registry_pdf, safe_contract_pages, scans
@@ -163,7 +163,7 @@ def test_turnstile_is_verified_on_the_server(client: TestClient, admin_db: Db) -
         asked.append(request.content)
         return httpx.Response(200, json={"success": b"response=good" in request.content, "action": "lease", "error-codes": []})
 
-    service.verifier = TurnstileVerifier("test-secret", httpx.AsyncClient(transport=httpx.MockTransport(cloudflare)))
+    service.verifier = TurnstileVerifier("test-secret", "lease", httpx.AsyncClient(transport=httpx.MockTransport(cloudflare)))
     before = admin_db.execute("select count(*)::int as n from public.security_events where type = 'turnstile_failed'").fetchone()
     refused = extract(client, token="bad")  # noqa: S106
     assert refused.status_code == 403 and code(refused) == "turnstile_failed"
