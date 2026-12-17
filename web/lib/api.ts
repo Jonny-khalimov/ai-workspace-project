@@ -15,12 +15,14 @@ export class ApiError extends Error {
     /** Machine-readable reason from the backend, e.g. "last_admin" (for translated messages). */
     public code?: string,
     public documentId?: string,
+    /** Which request limit was reached (429), e.g. "lease_ip_day". */
+    public limit?: string,
   ) {
     super(message);
   }
 }
 
-type ErrorDetail = { message: string; code?: string; document_id?: string; retry_after?: number; request_id?: string };
+type ErrorDetail = { message: string; code?: string; document_id?: string; retry_after?: number; request_id?: string; limit?: string };
 
 /** Step 11: errors every page can hit get a message in the user's language. */
 function friendlyMessage(status: number, d: ErrorDetail | null): string | null {
@@ -41,7 +43,9 @@ export function toApiError(status: number, body: unknown): ApiError {
   const raw = (body as { detail?: unknown } | null)?.detail;
   const detail = raw && typeof raw === "object" && "message" in raw ? (raw as ErrorDetail) : null;
   const friendly = friendlyMessage(status, detail);
-  if (friendly) return new ApiError(friendly, status, detail?.code ?? (status === 429 ? "rate_limited" : undefined));
+  if (friendly) {
+    return new ApiError(friendly, status, detail?.code ?? (status === 429 ? "rate_limited" : undefined), undefined, detail?.limit);
+  }
   if (typeof raw === "string") return new ApiError(raw, status);
   if (detail) return new ApiError(detail.message, status, detail.code, detail.document_id);
   // FastAPI request validation: {"detail": [{"loc": ["body", "team_id"], "msg": "..."}]}

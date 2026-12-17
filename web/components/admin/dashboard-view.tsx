@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { CostChart, ErrorsChart, LatencyChart, ModelShare, QuestionsChart, QuotaGauges } from "@/components/admin/charts";
 import { addDays, fmtPct, todayKst } from "@/components/admin/format";
+import { LeaseUsageCard } from "@/components/admin/lease-usage";
 import { KpiCards } from "@/components/admin/kpi-cards";
 import { DocumentHealthTable, FeedbackTable, SecurityEventsTable, SlowTable, UnansweredTable } from "@/components/admin/tables";
 import { PageHeader } from "@/components/shell/page-header";
@@ -17,6 +18,7 @@ import {
   getAlerts,
   getDocumentHealth,
   getFeedback,
+  getLeaseUsage,
   getModels,
   getOverview,
   getQuota,
@@ -104,6 +106,7 @@ function Dashboard() {
   const feedback = useSection(() => getFeedback(filters), key);
   const slow = useSection(() => getSlow(filters), key);
   const docs = useSection(() => getDocumentHealth(teamId), `${teamId}|${refresh}`);
+  const lease = useSection(() => getLeaseUsage(filters), key);
   const security = useSection(() => getSecurityEvents(), `${refresh}`);
 
   const firstError = [overview, questions, models, unanswered].find((s) => s.error)?.error;
@@ -157,6 +160,7 @@ function Dashboard() {
         <ErrorsChart data={errors.data} loading={errors.loading} />
       </div>
 
+      <LeaseUsageCard data={lease.data} loading={lease.loading} />
       <UnansweredTable data={unanswered.data} loading={unanswered.loading} />
       <FeedbackTable items={feedback.data?.items ?? []} loading={feedback.loading} />
       <SlowTable items={slow.data?.items ?? []} loading={slow.loading} />

@@ -15,6 +15,7 @@ from app.admin_metrics.analytics import (
     parse_range,
     preview,
     rate,
+    summarize_lease,
 )
 
 NOW = datetime(2026, 12, 9, 3, 0, tzinfo=UTC)  # 12:00 in Seoul
@@ -121,3 +122,19 @@ def test_preview_masks_pii_before_shortening() -> None:
 def test_grouped_questions_are_masked() -> None:
     groups = group_questions([("010-1234-5678 담당자가 누구야?", NOW)])
     assert groups[0].question == "[PHONE] 담당자가 누구야?"
+
+
+def test_lease_usage_is_summed_per_day() -> None:
+    first, last = date(2026, 12, 14), date(2026, 12, 16)
+
+    def row(day: date, kind: str, events: int, name: str = "", status: str = "ok") -> dict:
+        return {"day": day, "kind": kind, "name": name, "status": status, "events": events}
+
+    result = summarize_lease([
+        row(first, "analysis", 3), row(first, "analysis", 1, status="error"), row(last, "question", 2),
+        row(last, "rate_limited", 4, "lease_ip_day"), row(last, "turnstile_failed", 1),
+        row(last, "data_api", 12, "molit_villa"), row(last, "data_api", 2, "molit_villa", "quota"),
+    ], DateRange(first, last))  # fmt: skip
+    assert [d["analyses"] for d in result["series"]] == [4, 0, 0] and result["series"][2]["refused"] == 5
+    assert result["totals"]["analyses"] == 4 and result["totals"]["analyses_failed"] == 1
+    assert result["data_apis"] == [{"name": "molit_villa", "calls": 14, "errors": 0, "quota": 2}]

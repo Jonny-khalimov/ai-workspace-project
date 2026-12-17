@@ -45,7 +45,12 @@ export default defineConfig({
       cwd: path.resolve(__dirname, "../api"),
       url: "http://localhost:8000/health",
       // mailpit = the fake mailbox of the local Supabase stack: no test can send a real email.
-      env: { LLM_MODE: "fake", ENVIRONMENT: "local", EMAIL_PROVIDER: "mailpit", SMTP_HOST: "127.0.0.1", SMTP_PORT: "54325" },
+      env: {
+        LLM_MODE: "fake", ENVIRONMENT: "local", EMAIL_PROVIDER: "mailpit", SMTP_HOST: "127.0.0.1", SMTP_PORT: "54325",
+        // Every test run comes from 127.0.0.1 and the counters live in the database for a day.
+        LEASE_ANALYSES_PER_DAY_IP: "1000", LEASE_ANALYSES_PER_DAY_TOTAL: "1000", LEASE_EXPORTS_PER_HOUR_IP: "1000",
+        LEASE_QUESTIONS_PER_DAY_IP: "1000", LEASE_QUESTIONS_PER_DAY_TOTAL: "1000",
+      },
       reuseExistingServer: reuse,
       timeout: 120_000,
       stdout: "ignore",
@@ -53,6 +58,8 @@ export default defineConfig({
     },
     {
       command: webCommand,
+      // No Turnstile key = the test stub, even if .env.local has a real key (it is built into the page).
+      env: { NEXT_PUBLIC_TURNSTILE_SITE_KEY: "" },
       url: "http://localhost:3000/login",
       reuseExistingServer: reuse,
       timeout: 300_000,

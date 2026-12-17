@@ -159,6 +159,9 @@ def test_safe_production_settings_start() -> None:
         ({"gemini_api_key": None}, "GEMINI_API_KEY"),
         ({"database_url": "postgresql://postgres:postgres@127.0.0.1:54322/postgres"}, "DATABASE_URL"),
         ({"email_provider": "mailpit"}, "mailpit"),
+        ({"turnstile_secret_key": "1x0000000000000000000000000000000AA"}, "TURNSTILE_SECRET_KEY"),
+        ({"turnstile_secret_key": "2x0000000000000000000000000000000AA"}, "TURNSTILE_SECRET_KEY"),
+        ({"turnstile_secret_key": " 3x0000000000000000000000000000000AA"}, "TURNSTILE_SECRET_KEY"),
         ({"database_url": "postgresql://postgres.abc:pw@aws-1-ap-northeast-2.pooler.supabase.com:6543/postgres?sslmode=require"}, "6543"),
         ({"database_url": "postgresql://postgres.abc:pw@aws-1-ap-northeast-2.pooler.supabase.com:5432/postgres"}, "sslmode"),
     ],
@@ -166,6 +169,16 @@ def test_safe_production_settings_start() -> None:
 def test_unsafe_production_settings_fail_at_startup(change: dict[str, Any], problem: str) -> None:
     with pytest.raises(ValidationError, match=problem):
         Settings(_env_file=None, **{**SAFE_PRODUCTION, **change})  # type: ignore[call-arg]
+
+
+def test_turnstile_testing_key_is_for_development_only() -> None:
+    testing, real = "1x0000000000000000000000000000000AA", "0x4AAAAAAAexample"
+    assert Settings(_env_file=None, environment="local", turnstile_secret_key=testing).turnstile_secret_key  # type: ignore[call-arg, arg-type]
+    settings = Settings(_env_file=None, **{**SAFE_PRODUCTION, "turnstile_secret_key": real})  # type: ignore[call-arg]
+    assert production_problems(settings) == []
+    with pytest.raises(ValidationError) as refused:
+        Settings(_env_file=None, **{**SAFE_PRODUCTION, "turnstile_secret_key": testing})  # type: ignore[call-arg]
+    assert "0AA" not in str(refused.value) and "input_value" not in str(refused.value)  # the log never shows a piece of a key
 
 
 def test_demo_email_is_allowed_in_production() -> None:

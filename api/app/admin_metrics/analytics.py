@@ -6,6 +6,7 @@ import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from core.retrieval.korean import to_search_terms
@@ -178,6 +179,35 @@ def _merge_subsets(groups: list[QuestionGroup]) -> list[QuestionGroup]:
             if wording != target.question and wording not in target.examples and len(target.examples) < 3:
                 target.examples.append(wording)
     return kept
+
+
+# --- the public lease page --------------------------------------------------------------------
+
+
+def summarize_lease(rows: Iterable[dict[str, Any]], r: DateRange) -> dict[str, Any]:
+    """lease_usage() rows -> one entry per day (days without visitors too), totals and API calls."""
+    series = {d: {"day": d, "analyses": 0, "questions": 0, "refused": 0} for d in r.day_list()}
+    totals: dict[str, int] = {"analyses": 0, "analyses_failed": 0, "checks": 0, "questions": 0, "exports": 0,
+                              "rate_limited": 0, "turnstile_failed": 0, "injection_flagged": 0}
+    names = {"analysis": "analyses", "check": "checks", "question": "questions", "export": "exports"}
+    apis: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        kind, events = row["kind"], int(row["events"])
+        if kind == "data_api":
+            api = apis.setdefault(row["name"], {"name": row["name"], "calls": 0, "errors": 0, "quota": 0})
+            api["calls"] += events
+            if row["status"] != "ok":
+                api["errors" if row["status"] == "error" else "quota"] += events
+            continue
+        totals[names.get(kind, kind)] += events
+        totals["analyses_failed"] += events if kind == "analysis" and row["status"] != "ok" else 0
+        day = series.get(row["day"])
+        if day is not None:
+            if kind in ("analysis", "question"):
+                day[names[kind]] += events
+            elif kind in ("rate_limited", "turnstile_failed"):
+                day["refused"] += events
+    return {"series": list(series.values()), "totals": totals, "data_apis": sorted(apis.values(), key=lambda a: a["name"])}
 
 
 # --- safe text ------------------------------------------------------------------------------

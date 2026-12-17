@@ -30,6 +30,7 @@ TABLE_GRANTS = {
     "action_items": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     "meeting_jobs": set(),  # holds a signed link to the recording: backend only
     "meeting_audio_chunks": set(),
+    "lease_events": set(),  # admins only get daily totals, from public.lease_usage()
 }
 
 # Tables where a user may update only these columns.

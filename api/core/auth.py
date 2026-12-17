@@ -81,3 +81,13 @@ def get_current_user(
 
     bind_usage(user_id=user_id)  # LLM calls of this request are attributed to this verified user
     return CurrentUser(user_id=user_id, email=claims.get("email"), claims=claims, access_token=token)
+
+
+def get_optional_user(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+    jwks_client: Annotated[jwt.PyJWKClient, Depends(get_jwks_client)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> CurrentUser | None:
+    """For public endpoints that give logged-in users more: None without a token. A token that is
+    sent must still be valid (a broken one is a 401, not silently "anonymous")."""
+    return get_current_user(credentials, jwks_client, settings) if credentials else None

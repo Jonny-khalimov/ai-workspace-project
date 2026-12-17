@@ -154,3 +154,15 @@ export const getSlow = (f: Filters) => api<{ items: SlowItem[] }>(`/admin/metric
 export const getDocumentHealth = (teamId: string | null) =>
   api<{ items: DocumentProblem[] }>(`/admin/metrics/documents${query({ team_id: teamId })}`);
 export const getSecurityEvents = () => api<SecurityEvent[]>("/admin/security-events?limit=20");
+
+/** The public lease checker: counts only. Nothing here says what was analyzed or by whom. */
+export type LeaseUsage = {
+  series: ({ day: string } & Record<"analyses" | "questions" | "refused", number>)[];
+  totals: Record<
+    "analyses" | "analyses_failed" | "checks" | "questions" | "exports" | "rate_limited" | "turnstile_failed" | "injection_flagged",
+    number
+  >;
+  /** `quota`: calls that the service refused because our daily quota was used up. */
+  data_apis: { name: string; calls: number; errors: number; quota: number }[];
+};
+export const getLeaseUsage = (f: Filters) => api<LeaseUsage>(`/admin/metrics/lease${query({ from: f.from, to: f.to })}`);

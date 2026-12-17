@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.formparsers import MultiPartParser
 
 from app.activity import router as activity_router
 from app.admin_metrics.router import router as admin_metrics_router
@@ -22,6 +23,8 @@ from apps.documents.chat import router as chat_router
 from apps.documents.router import router as documents_router
 from apps.documents.search import router as search_router
 from apps.documents.translation import router as translation_router
+from apps.lease.router import router as lease_router
+from apps.lease.service import LeaseService
 from apps.meetings.router import router as meetings_router
 from apps.meetings.worker import MeetingWorker, WorkerOptions
 from core.agents.service import open_checkpointer
@@ -37,6 +40,10 @@ from core.storage import StorageClient
 
 settings = get_settings()  # ENVIRONMENT=production + unsafe config -> startup fails right here
 setup_logging(logging.DEBUG if settings.debug else logging.INFO)
+# Uploads stay in memory. Starlette's default writes every file above 1 MB to a temporary file on
+# disk; the lease page promises that a contract is never stored, not even for a second. The body
+# limit of RequestContextMiddleware is the cap for the memory.
+MultiPartParser.spool_max_size = settings.max_upload_mb * 1024 * 1024 + 1
 # HTTP client libraries log every request URL at INFO; keep them quiet.
 for noisy in ("httpx", "httpx2", "google_genai", "openai"):
     logging.getLogger(noisy).setLevel(logging.WARNING)
@@ -74,6 +81,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     app.state.agent_checkpointer = checkpointer
     app.state.email_sender = create_email_sender(settings)
+    app.state.lease = LeaseService(settings, llm_gateway, pool)  # Feature 4: the public lease checker
     # Feature 3: works through the meeting jobs, first the ones a restart interrupted.
     app.state.meeting_worker = MeetingWorker(pool, llm_gateway, WorkerOptions.from_settings(settings))
     app.state.meeting_worker.start()
@@ -81,6 +89,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         await app.state.meeting_worker.aclose()  # first: gives its job back, for the next start
+        await app.state.lease.aclose()
         await checkpoint_pool.close()
         await llm_gateway.aclose()  # first: flushes queued usage rows + quota deltas while the pool is open
         await pool.close()
@@ -106,6 +115,7 @@ app.add_middleware(
     RequestContextMiddleware,
     max_body_bytes=settings.max_request_body_kb * 1024,
     upload_max_bytes=settings.max_upload_mb * 1024 * 1024 + 64 * 1024,  # + room for the form fields
+    upload_paths=("/documents", "/lease/extract", "/lease/export"),
     production=settings.is_production,
 )
 app.add_middleware(
@@ -127,6 +137,7 @@ app.include_router(chat_router)
 app.include_router(agent_router)
 app.include_router(translation_router)
 app.include_router(meetings_router)
+app.include_router(lease_router)
 app.include_router(teams_router)
 app.include_router(worker_keys_router)
 app.include_router(invites_router)

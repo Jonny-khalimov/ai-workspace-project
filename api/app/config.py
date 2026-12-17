@@ -1,3 +1,4 @@
+import re
 from functools import lru_cache
 from typing import Annotated, Any, Literal
 
@@ -12,7 +13,8 @@ type CommaList = Annotated[list[str], NoDecode]
 class Settings(BaseSettings):
     """App settings, loaded from environment variables or the `.env` file."""
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    # hide_input_in_errors: a startup error would otherwise print a piece of the values (keys!) into the log.
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True)
 
     app_name: str = "ai-workspace-api"
     environment: str = "local"
@@ -244,6 +246,31 @@ class Settings(BaseSettings):
     translation_daily_limit: int = 10  # NEW translations per user per day (cached ones don't count)
     translation_max_calls: int = 150  # refuse a document that would need more calls than this
 
+    # --- Lease checker (Feature 4): the only public page that uses the LLM quota ---
+    data_go_kr_service_key: SecretStr | None = None  # real sale prices (국토교통부 실거래가)
+    juso_confm_key: SecretStr | None = None  # address search (juso.go.kr)
+    turnstile_secret_key: SecretStr | None = None  # without it the real API refuses every analysis
+    lease_analyses_per_day_ip: int = 3
+    lease_analyses_per_day_user: int = 10  # logged-in users
+    lease_analyses_per_day_total: int = 60  # everybody together: protects the free LLM quota
+    lease_questions_per_day_ip: int = 20
+    lease_questions_per_day_user: int = 40
+    lease_questions_per_day_total: int = 200
+    lease_checks_per_session: int = 10  # re-checks after editing a field
+    lease_exports_per_hour_ip: int = 20
+    lease_attempts_per_minute_ip: int = 10  # submits, also the ones that Turnstile refuses
+    lease_max_contract_pages: int = 6
+    lease_max_registry_pages: int = 10
+    lease_max_image_mb: int = 4
+    lease_max_total_mb: int = 14  # Gemini takes 20 MB per request, and base64 adds a third
+    lease_max_image_megapixels: int = 25
+    lease_session_hours: int = 3  # how long a report can be edited, asked about and downloaded
+    lease_caution_ratio: float = 0.70  # 전세가율, and (채권최고액 + 보증금) / 매매가
+    lease_high_ratio: float = 0.80
+    lease_registry_max_age_days: int = 30
+    lease_market_months: int = 12
+    lease_market_cache_hours: int = 24
+
     # --- Semantic answer cache (Step 8) ---
     semantic_cache_enabled: bool = True
     semantic_cache_threshold: float = 0.95  # cosine similarity of the standalone-query embeddings
@@ -268,6 +295,7 @@ class Settings(BaseSettings):
     @field_validator(
         "gemini_api_key", "groq_api_key", "openrouter_api_key",
         "langfuse_public_key", "langfuse_secret_key", "resend_api_key", "smtp_password", "metrics_token",
+        "data_go_kr_service_key", "juso_confm_key", "turnstile_secret_key",
         mode="before",
     )
     @classmethod
@@ -309,6 +337,11 @@ class Settings(BaseSettings):
         return f"{self.supabase_url}/auth/v1/.well-known/jwks.json"
 
 
+# Cloudflare's public testing secrets (1x… always passes, 2x… always fails, 3x… "already spent").
+# https://developers.cloudflare.com/turnstile/troubleshooting/testing/ Real secrets start with 0x.
+_TURNSTILE_TESTING_SECRET = re.compile(r"\s*[1-9]x0{10}")
+
+
 def production_problems(s: Settings) -> list[str]:
     problems: list[str] = []
     if s.llm_mode == "fake":
@@ -335,6 +368,9 @@ def production_problems(s: Settings) -> list[str]:
         problems.append("DATABASE_URL uses the transaction pooler (port 6543); use the session pooler (5432)")
     if "sslmode=require" not in s.database_url and "sslmode=verify-full" not in s.database_url:
         problems.append("DATABASE_URL must end with ?sslmode=require (encrypted connection)")
+    if s.turnstile_secret_key and _TURNSTILE_TESTING_SECRET.match(s.turnstile_secret_key.get_secret_value()):
+        # It accepts every bot, and it is public: anybody could also sign a lease report with it.
+        problems.append("TURNSTILE_SECRET_KEY is a Cloudflare testing key (local development only)")
     if s.email_provider == "mailpit":
         problems.append("EMAIL_PROVIDER=mailpit is for local development only")
     if s.email_provider == "resend" and not s.resend_api_key:

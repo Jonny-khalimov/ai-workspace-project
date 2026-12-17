@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    "public/pdfjs/**", // third-party, copied by scripts/copy-pdfjs.mjs
+    "playwright-report/**", // written by the E2E tests
+    "test-results/**",
   ]),
 ]);
 
