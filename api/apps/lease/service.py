@@ -9,22 +9,22 @@ from zoneinfo import ZoneInfo
 from app.config import Settings
 from apps.lease import extraction
 from apps.lease.checklist import get_checklist
-from apps.lease.events import LeaseEvents
 from apps.lease.explain import explain
 from apps.lease.fake_market import FakeMarket
 from apps.lease.market import Market, PublicDataMarket
 from apps.lease.rules import CheckContext, Thresholds, overall_status, run_checks, summary_text
 from apps.lease.schemas import CheckRequest, ContractFacts, NextStep, RegistryFacts, Report, SignedReport, Source
-from apps.lease.signing import Signer
-from apps.lease.turnstile import FakeVerifier, TurnstileVerifier, Verifier
 from apps.lease.valuation import value_home
 from core.db import DbPool
 from core.ingestion.errors import FileLimitError
 from core.ingestion.images import check_image, clean_images
 from core.ingestion.isolation import run_isolated
 from core.llm.gateway import LLMGateway
+from core.observability.page_events import PageEvents
 from core.security.guard import GuardConfig, GuardScanner
 from core.security.pii import mask_document_ids
+from core.security.signing import Signer
+from core.security.turnstile import FakeVerifier, TurnstileVerifier, Verifier
 
 logger = logging.getLogger(__name__)
 MB = 1024 * 1024
@@ -57,14 +57,14 @@ class LeaseService:
                  today: Callable[[], date] = today_in_korea) -> None:
         self.settings, self.gateway = settings, gateway
         self.today = today
-        self.events = LeaseEvents(pool)
+        self.events = PageEvents(pool, "lease_events")
         self.checklist = get_checklist()
         fake = settings.llm_mode == "fake"
         secret = _key(settings.turnstile_secret_key)
-        self.signer = Signer.from_secret(None if fake else secret, settings.lease_session_hours * 3600)
+        self.signer = Signer.from_secret(None if fake else secret, settings.lease_session_hours * 3600, b"ai-workspace/lease/v1")
         # None = real mode without a secret key: the page answers "not configured" instead of being open to bots.
         self.verifier: Verifier | None = verifier or (
-            FakeVerifier() if fake else TurnstileVerifier(secret) if secret else None
+            FakeVerifier() if fake else TurnstileVerifier(secret, "lease") if secret else None
         )
         self.market: Market = market or (
             FakeMarket(self.events.data_call) if fake

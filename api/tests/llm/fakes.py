@@ -94,7 +94,7 @@ def make_gateway(
     because asyncio timeouts run on the real clock."""
     clock = clock or FakeClock()
     tasks: tuple[Task, ...] = ("answer", "fast", "json", "vision", "rerank", "agent", "translate", "diarize", "minutes",
-                               "vision_extract", "lease")
+                               "vision_extract", "lease", "career")
     gateway = LLMGateway(
         providers=providers,
         chains={task: chain for task in tasks},

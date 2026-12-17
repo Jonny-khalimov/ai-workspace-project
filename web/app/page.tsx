@@ -20,6 +20,9 @@ export default function Home() {
       <Link href="/lease" className="text-sm underline underline-offset-4">
         전세·월세 계약서 위험 분석 / Lease contract checker (no login)
       </Link>
+      <Link href="/career" className="text-sm underline underline-offset-4">
+        이력서·채용공고 분석 / Career assistant (no login)
+      </Link>
     </main>
   );
 }

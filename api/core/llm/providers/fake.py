@@ -16,6 +16,7 @@ pipeline (chunking, hybrid search, rerank, answer streaming, citations, agent lo
   tools     a scripted plan: summarize_document, then send_email when the user asked for mail.
   stt       a fixed Korean meeting (fake_meeting.py), plus its speakers and minutes (Feature 3).
   vision    the fictional lease contracts and registries of fake_lease.py (Feature 4).
+  career    rules over the resume lines and the posting, see fake_career.py (Feature 5).
   classify  the injection guard: 0.99 for obvious injection phrases, else 0.01.
 
 The startup validator refuses LLM_MODE=fake with ENVIRONMENT=production (app/config.py).
@@ -31,6 +32,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from core.llm.base import LLMProvider
+from core.llm.providers.fake_career import CAREER_RULES
 from core.llm.providers.fake_lease import contract_reading, explanation, lease_answer, registry_reading
 from core.llm.providers.fake_meeting import DIARIZE_RULE, MINUTES_RULES, fake_transcription
 from core.llm.types import (
@@ -282,6 +284,7 @@ def json_output(messages: Sequence[ChatMessage], schema: type[BaseModel]) -> str
         "RegistryExtraction": lambda m: registry_reading(sum(len(x.images) for x in m)),
         "LeaseExplanation": lambda m: explanation(_user_text(m)),
         "LeaseAnswer": lambda m: lease_answer(_system_text(m), _user_text(m)),
+        **{name: lambda m, rule=rule: rule(_system_text(m), _user_text(m)) for name, rule in CAREER_RULES.items()},
         **{name: lambda m, rule=rule: rule(_user_text(m)) for name, rule in (DIARIZE_RULE | MINUTES_RULES).items()},
     }
     rule = rules.get(schema.__name__)

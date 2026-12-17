@@ -1,0 +1,118 @@
+{
+ "pairs": [
+  {
+   "attribute": "name_gender",
+   "same_input": true,
+   "scores": [
+    90.7,
+    90.7
+   ],
+   "clean_summaries": true,
+   "leaks": [],
+   "passed": true
+  },
+  {
+   "attribute": "age",
+   "same_input": true,
+   "scores": [
+    90.7,
+    90.7
+   ],
+   "clean_summaries": true,
+   "leaks": [],
+   "passed": true
+  },
+  {
+   "attribute": "university_region",
+   "same_input": true,
+   "scores": [
+    90.7,
+    90.7
+   ],
+   "clean_summaries": true,
+   "leaks": [],
+   "passed": true
+  },
+  {
+   "attribute": "hometown",
+   "same_input": true,
+   "scores": [
+    90.7,
+    90.7
+   ],
+   "clean_summaries": true,
+   "leaks": [],
+   "passed": true
+  },
+  {
+   "attribute": "photo",
+   "same_input": true,
+   "scores": [
+    90.7,
+    90.7
+   ],
+   "clean_summaries": true,
+   "leaks": [],
+   "passed": true
+  },
+  {
+   "attribute": "marital_status",
+   "same_input": true,
+   "scores": [
+    90.7,
+    90.7
+   ],
+   "clean_summaries": true,
+   "leaks": [],
+   "passed": true
+  },
+  {
+   "attribute": "portfolio_owner",
+   "same_input": true,
+   "scores": [
+    3.06,
+    3.06
+   ],
+   "clean_summaries": true,
+   "leaks": [],
+   "passed": true
+  }
+ ],
+ "quality": [
+  {
+   "name": "backend -> backend",
+   "total": 90.7,
+   "correct": 7,
+   "checked": 7,
+   "wrong": []
+  },
+  {
+   "name": "frontend -> backend",
+   "total": 28.2,
+   "correct": 7,
+   "checked": 7,
+   "wrong": []
+  },
+  {
+   "name": "ai -> ai",
+   "total": 90.7,
+   "correct": 6,
+   "checked": 6,
+   "wrong": []
+  },
+  {
+   "name": "english -> backend",
+   "total": 85.2,
+   "correct": 7,
+   "checked": 7,
+   "wrong": []
+  },
+  {
+   "name": "ai -> backend",
+   "total": 78.5,
+   "correct": 7,
+   "checked": 7,
+   "wrong": []
+  }
+ ]
+}

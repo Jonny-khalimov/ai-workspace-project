@@ -33,6 +33,7 @@ class MeResponse(BaseModel):
     organization: Organization
     teams: list[Team]
     answer_language: AnswerLanguage = "auto"
+    can_hire: bool = False  # may use /hiring: admins and members with the permission
 
 
 class Preferences(BaseModel):
@@ -49,7 +50,7 @@ async def read_me(
     async with user_connection(pool, user.claims) as conn:
         cur = await conn.execute(
             """
-            select p.full_name, p.role, p.answer_language, o.id as org_id, o.name as org_name
+            select p.full_name, p.role, p.answer_language, public.can_hire() as can_hire, o.id as org_id, o.name as org_name
             from public.profiles p
             join public.organizations o on o.id = p.org_id
             where p.id = auth.uid()
@@ -78,6 +79,7 @@ async def read_me(
         organization=Organization(id=profile["org_id"], name=profile["org_name"]),
         teams=[Team(id=t["id"], name=t["name"]) for t in teams],
         answer_language=profile["answer_language"],
+        can_hire=profile["can_hire"],
     )
 
 

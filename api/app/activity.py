@@ -1,5 +1,6 @@
 """Activity notifications: what people see under the bell. Admins: their organization's sign-ups,
-logins and keys. Everyone: their own meetings (processed / failed), written by apps/meetings/worker.py.
+logins and keys. Everyone: their own work (meetings and applicants, processed / failed), written by
+apps/meetings/worker.py and apps/hiring/worker.py.
 
 Who writes which event (see also the migration 20261217120000_invite_links_activity.sql):
 
@@ -54,7 +55,7 @@ AppSettings = Annotated[Settings, Depends(get_settings)]
 type ActivityType = Literal[
     "member_signed_up", "member_logged_in", "member_logged_out", "member_deleted_profile",
     "signup_failed", "login_failed", "key_emailed", "key_email_failed", "key_revoked",
-    "meeting_processed", "meeting_failed",
+    "meeting_processed", "meeting_failed", "applicants_processed", "applicants_failed",
 ]
 type Source = Literal["server", "client"]  # "database" is written by the triggers only
 
@@ -148,6 +149,7 @@ async def record_activity(
     source: Source = "server",
     user_agent: str | None = None,
     meeting_id: UUID | None = None,
+    opening_id: UUID | None = None,
 ) -> None:
     """Store one event. `email` is masked here. Never raises: a notification must not break the request."""
     try:
@@ -155,13 +157,13 @@ async def record_activity(
             await conn.execute(
                 """
                 insert into public.activity_events
-                  (org_id, type, user_id, worker_key_id, email, reason, source, user_agent, request_id, meeting_id)
+                  (org_id, type, user_id, worker_key_id, email, reason, source, user_agent, request_id, meeting_id, opening_id)
                 values (%s, %s, (select id from public.profiles where id = %s),
                         (select id from public.worker_keys where id = %s), %s, %s, %s, %s, %s,
-                        (select id from public.meetings where id = %s))
+                        (select id from public.meetings where id = %s), (select id from public.job_openings where id = %s))
                 """,
                 (org_id, type_, user_id, worker_key_id, mask_email(email)[:254] if email else None, reason, source,
-                 (user_agent or "")[:300] or None, get_request_id(), meeting_id),
+                 (user_agent or "")[:300] or None, get_request_id(), meeting_id, opening_id),
             )
     except Exception:  # noqa: BLE001
         logger.exception("activity_write_failed type=%s", type_)
@@ -285,6 +287,8 @@ class ActivityOut(BaseModel):
     request_id: str | None
     meeting_id: UUID | None = None  # meeting events: what to open
     meeting_title: str | None = None
+    opening_id: UUID | None = None  # applicant events
+    opening_title: str | None = None
 
 
 class ActivityPage(BaseModel):
@@ -294,7 +298,7 @@ class ActivityPage(BaseModel):
 
 # Unread = newer than my "mark all as read". My own logins are not news to me; failures always are.
 UNREAD = """(e.created_at > (select activity_read_at from public.profiles where id = auth.uid())
-             and (e.failed or e.type = 'meeting_processed' or e.user_id is distinct from auth.uid()))"""
+             and (e.failed or e.type in ('meeting_processed', 'applicants_processed') or e.user_id is distinct from auth.uid()))"""
 
 
 @router.get("")
@@ -326,7 +330,7 @@ async def list_activity(
         cur = await conn.execute(
             f"""
             select e.id, e.created_at, e.type, e.failed, {UNREAD} as unread, e.user_id, e.reason, e.source,
-                   e.meeting_id, mt.title as meeting_title,
+                   e.meeting_id, mt.title as meeting_title, e.opening_id, jo.title as opening_title,
                    e.user_agent, e.request_id, coalesce(e.email, m.email) as email,
                    case when e.type like 'key\\_%%' then k.full_name else coalesce(m.full_name, k.full_name) end as name,
                    case when e.type like 'key\\_%%' then m.full_name end as actor_name
@@ -334,6 +338,7 @@ async def list_activity(
             left join public.org_member_emails() m on m.user_id = e.user_id
             left join public.worker_keys k on k.id = e.worker_key_id
             left join public.meetings mt on mt.id = e.meeting_id
+            left join public.job_openings jo on jo.id = e.opening_id
             {where}
             order by e.created_at desc, e.id limit %(limit)s offset %(offset)s
             """,

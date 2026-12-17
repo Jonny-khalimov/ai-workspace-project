@@ -2,21 +2,10 @@
  * The public lease API. It works without a login; with one, the token is sent too (higher limits).
  */
 
-import { api, API_URL, ApiError, toApiError } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { type Locale, type MessageKey, readLocale, translate } from "@/lib/i18n";
 import type { Answer, ChatTurn, Extraction, Facts, SignedReport } from "@/lib/lease/types";
-import { createClient } from "@/lib/supabase/client";
-
-/** The user's token, or null for an anonymous visitor. */
-export async function optionalToken(): Promise<string | null> {
-  const { data } = await createClient().auth.getSession();
-  return data.session?.access_token ?? null;
-}
-
-async function authHeader(): Promise<Record<string, string>> {
-  const token = await optionalToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
+import { authHeader, postForm } from "@/lib/public-page";
 
 const MESSAGES: Record<string, MessageKey> = {
   consent_required: "lease.errors.consent",
@@ -50,12 +39,6 @@ export function leaseError(err: unknown): string {
     if (err.status === 429 || err.status === 413) return err.message; // already translated in lib/api.ts
   }
   return translate(locale, err instanceof TypeError ? "lease.errors.network" : "lease.errors.other");
-}
-
-async function postForm(path: string, form: FormData): Promise<Response> {
-  const res = await fetch(`${API_URL}${path}`, { method: "POST", body: form, headers: await authHeader(), cache: "no-store" });
-  if (!res.ok) throw toApiError(res.status, await res.json().catch(() => null));
-  return res;
 }
 
 export async function extractFacts(pages: Blob[], registry: Blob[], turnstileToken: string): Promise<Extraction> {

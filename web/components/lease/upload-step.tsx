@@ -5,7 +5,7 @@ import Link from "next/link";
 import { type Dispatch, type SetStateAction, useState } from "react";
 
 import { PagePicker } from "@/components/lease/page-picker";
-import { Turnstile } from "@/components/lease/turnstile";
+import { Turnstile } from "@/components/turnstile";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";

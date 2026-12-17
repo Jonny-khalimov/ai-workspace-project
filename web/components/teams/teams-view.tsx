@@ -47,6 +47,7 @@ import {
   removeMember,
   renameTeam,
   revokeWorkerKey,
+  setHiring,
 } from "@/lib/teams";
 import { useWorkspace } from "@/lib/workspace";
 
@@ -325,6 +326,15 @@ function MembersCard({ members, teams, myId, act }: { members: Member[]; teams: 
                     <SelectItem value="member">{roles.member}</SelectItem>
                   </SelectContent>
                 </Select>
+                <label className="flex items-center gap-1.5 text-xs whitespace-nowrap" title={t("teams.hiringHint")}>
+                  <Checkbox
+                    checked={m.role === "admin" || m.can_hire}
+                    disabled={m.role === "admin"}
+                    onCheckedChange={(v) => void act(() => setHiring(m.user_id, v === true), t("teams.hiringChanged"))}
+                    data-testid="member-hiring"
+                  />
+                  {t("teams.hiring")}
+                </label>
                 <div className="flex flex-1 flex-wrap items-center gap-1">
                   {m.team_ids.map((id) => (
                     <Badge key={id} variant="outline" className="gap-1 pr-0.5">

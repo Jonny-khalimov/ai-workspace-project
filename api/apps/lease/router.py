@@ -26,19 +26,19 @@ from apps.lease.export import report_docx, report_pdf
 from apps.lease.extraction import NotALeaseError
 from apps.lease.schemas import AskRequest, AskResponse, CheckRequest, ExtractResponse, Language, SignedReport
 from apps.lease.service import LeaseService
-from apps.lease.signing import SignatureInvalidError
 from core.auth import CurrentUser, get_optional_user
+from core.export.report import MEDIA
 from core.ingestion.errors import IngestionError
 from core.llm.errors import LLMError
-from core.observability.usage import bind_usage
-from core.ratelimit import RateLimiter, configured_limits, enforce, get_rate_limiter, ip_key
+from core.ratelimit import RateLimiter, get_rate_limiter
 from core.security.events import record_security_event
+from core.security.public_page import PageGuard
+from core.security.signing import SignatureInvalidError
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/lease", tags=["lease"])
 
 MAX_REPORT_CHARS = 300_000
-MEDIA = {"pdf": "application/pdf", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
 
 
 def get_lease_service(request: Request) -> LeaseService:
@@ -63,32 +63,11 @@ def _busy() -> HTTPException:
     return _error(status.HTTP_503_SERVICE_UNAVAILABLE, "lease_ai_busy", "The AI service is busy. Please try again in a few minutes.")
 
 
-class Guardrails:
-    """Limits for one request: per visitor first, then the cap for everybody together."""
-
-    def __init__(self, request: Request, service: Service, limiter: Limiter, user: OptionalUser) -> None:
-        bind_usage(user_id=None)  # see the module text: no trace of WHO checked a lease
-        self.service, self.limiter = service, limiter
-        self.ip = ip_key(request)
-        self.user = user
-
-    async def hit(self, name: str, key: str) -> None:
-        limit = configured_limits(self.service.settings)[name]
-        try:
-            await enforce(self.limiter, [limit], key, pool=self.service.events.pool)
-        except HTTPException:
-            await self.service.events.record("rate_limited", name)
-            raise
-
-    async def hit_daily(self, prefix: str) -> None:
-        if self.user:
-            await self.hit(f"{prefix}_user_day", f"user:{self.user.user_id}")
-        else:
-            await self.hit(f"{prefix}_ip_day", self.ip)
-        await self.hit(f"{prefix}_total_day", "all")
+def get_guard(request: Request, service: Service, limiter: Limiter, user: OptionalUser) -> PageGuard:
+    return PageGuard("lease", request, service.settings, service.events, limiter, user)
 
 
-Guarded = Annotated[Guardrails, Depends(Guardrails)]
+Guarded = Annotated[PageGuard, Depends(get_guard)]
 
 
 @router.post("/extract")
@@ -113,13 +92,7 @@ async def extract_contract(
     except IngestionError as exc:
         raise _error(422, "invalid_file", exc.user_message) from exc
 
-    verdict = await service.verifier.verify(turnstile_token)
-    if verdict == "unavailable":
-        raise _error(503, "turnstile_unavailable", "The bot check is not available. Please try again.")
-    if verdict == "failed":
-        await service.events.record("turnstile_failed")
-        await record_security_event(service.events.pool, "turnstile_failed", severity="info", details={"page": "lease"})
-        raise _error(403, "turnstile_failed", "The bot check failed. Please try again.")
+    await guard.check_person(service.verifier, turnstile_token)
     await guard.hit_daily("lease")  # last: only a real analysis counts
 
     started = time.monotonic()

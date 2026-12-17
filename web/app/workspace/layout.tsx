@@ -32,7 +32,7 @@ async function Shell({ children }: { children: ReactNode }) {
   if (!claims?.sub) redirect("/login");
 
   const [{ data: profile }, { data: memberships }] = await Promise.all([
-    supabase.from("profiles").select("full_name, role, answer_language, organizations(name)").eq("id", claims.sub).single(),
+    supabase.from("profiles").select("full_name, role, can_hire, answer_language, organizations(name)").eq("id", claims.sub).single(),
     supabase.from("team_members").select("teams(id, name)").eq("user_id", claims.sub),
   ]);
   const teams = (memberships ?? [])
@@ -44,6 +44,7 @@ async function Shell({ children }: { children: ReactNode }) {
     email: typeof claims.email === "string" ? claims.email : null,
     fullName: profile?.full_name ?? null,
     role: profile?.role === "admin" ? ("admin" as const) : ("member" as const),
+    canHire: profile?.role === "admin" || profile?.can_hire === true,
     orgName: profile?.organizations?.name ?? "",
     answerLanguage: toAnswerLanguage(profile?.answer_language),
   };

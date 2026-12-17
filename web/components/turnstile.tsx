@@ -6,7 +6,7 @@ import { useI18n } from "@/lib/i18n";
 
 /**
  * Cloudflare Turnstile: gives the browser a one-time token that the API checks with Cloudflare
- * (api/apps/lease/turnstile.py). The widget alone protects nothing.
+ * (api/core/security/turnstile.py). The widget alone protects nothing.
  *
  * Without a site key (CI, E2E) it hands out a fixed test token, which only an API in fake mode
  * accepts: the real API refuses it.
@@ -49,8 +49,11 @@ function loadTurnstile(): Promise<TurnstileApi> {
   return loading;
 }
 
-/** A token works once: change the `key` of this component to get a new one after each request. */
-export function Turnstile({ onToken }: { onToken: (token: string | null) => void }) {
+/**
+ * A token works once: change the `key` of this component to get a new one after each request.
+ * `action` names the page: the API refuses a token that was made for another page.
+ */
+export function Turnstile({ action = "lease", onToken }: { action?: "lease" | "career"; onToken: (token: string | null) => void }) {
   const { t, locale } = useI18n();
   const container = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
@@ -67,7 +70,7 @@ export function Turnstile({ onToken }: { onToken: (token: string | null) => void
         if (!alive || !container.current) return;
         widget = turnstile.render(container.current, {
           sitekey: SITE_KEY,
-          action: "lease",
+          action,
           language: locale,
           size: "flexible",
           callback: (token) => {
@@ -88,7 +91,7 @@ export function Turnstile({ onToken }: { onToken: (token: string | null) => void
       onToken(null);
       if (widget) window.turnstile?.remove(widget);
     };
-  }, [locale, onToken]);
+  }, [action, locale, onToken]);
 
   if (!SITE_KEY) return <p className="text-xs text-muted-foreground">{t("lease.turnstile.test")}</p>;
   return (

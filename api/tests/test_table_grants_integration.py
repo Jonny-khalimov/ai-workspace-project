@@ -31,6 +31,12 @@ TABLE_GRANTS = {
     "meeting_jobs": set(),  # holds a signed link to the recording: backend only
     "meeting_audio_chunks": set(),
     "lease_events": set(),  # admins only get daily totals, from public.lease_usage()
+    "career_events": set(),
+    "job_openings": {"SELECT", "DELETE"},  # insert and update: single columns only
+    "applicants": {"DELETE"},  # select: the ranking columns only; details come from open_applicant(), which writes the log
+    "applicant_identities": set(),  # names and contact data: only reveal_applicant() returns them
+    "applicant_jobs": set(),
+    "hiring_audit_log": {"SELECT"},
 }
 
 # Tables where a user may update only these columns.
@@ -39,6 +45,9 @@ UPDATE_COLUMNS = {
     "conversations": {"title", "updated_at"},
     "messages": {"feedback", "feedback_comment"},
     "transcript_segments": {"speaker_label", "speaker_member_id"},
+    # Not here: org_id, created_by, closed_at.
+    "job_openings": {"title", "description", "criteria", "min_years", "education", "portfolio_weight", "status"},
+    "applicants": set(),
     # Not here: consent_*, audio_path, audio_delete_after, created_by, owner_id, team_id.
     "meetings": {"title", "meeting_date", "participants", "audio_size", "duration_s", "status", "processing_stage",
                  "chunks_total", "chunks_done", "waiting_until", "error_code", "speaker_source", "updated_at"},

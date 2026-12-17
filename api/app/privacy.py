@@ -65,6 +65,7 @@ class RetentionResult(BaseModel):
     deleted_activity: int = 0
     activity_days: int | None = None
     deleted_recordings: int = 0  # meeting audio past its date; transcripts and minutes stay
+    deleted_applicants: int = 0  # of openings that were closed longer than HIRING_RETENTION_DAYS ago
 
 
 class SecurityEventOut(BaseModel):
@@ -269,6 +270,11 @@ async def run_retention(
     except psycopg.Error as exc:
         raise_db_error(exc)
     recordings = await purge_expired_audio(pool, meetings, user)  # admins only get here: the functions above check
+    me = await _me(pool, user)
+    async with service_connection(pool) as conn:
+        cur = await conn.execute("select public.purge_expired_applicants(%s, %s) as n", (settings.hiring_retention_days, me["org_id"]))
+        row = await cur.fetchone()
+        applicants = int(row["n"]) if row else 0
     async with service_connection(pool) as conn:  # checkpoints of runs that no longer exist
         for table in ("checkpoint_writes", "checkpoint_blobs", "checkpoints"):
             await conn.execute(
@@ -279,11 +285,11 @@ async def run_retention(
                                 details={"days": days, "deleted_conversations": deleted,
                                          "llm_calls_days": usage_days, "deleted_llm_calls": deleted_calls,
                                          "activity_days": activity_days, "deleted_activity": deleted_activity,
-                                         "deleted_recordings": recordings})
+                                         "deleted_recordings": recordings, "deleted_applicants": applicants})
     return RetentionResult(deleted_conversations=deleted, days=days or None,
                            deleted_llm_calls=deleted_calls, llm_calls_days=usage_days or None,
                            deleted_activity=deleted_activity, activity_days=activity_days or None,
-                           deleted_recordings=recordings)
+                           deleted_recordings=recordings, deleted_applicants=applicants)
 
 
 @router.get("/admin/security-events")

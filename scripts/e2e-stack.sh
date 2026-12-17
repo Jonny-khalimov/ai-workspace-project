@@ -21,11 +21,12 @@ if ! supabase status >/dev/null 2>&1; then
   exit 1
 fi
 
-(cd "$ROOT/api" && uv run python tests/fixtures/make_fixtures.py >/dev/null && uv run python -m tests.fixtures.make_lease >/dev/null)
+(cd "$ROOT/api" && uv run python tests/fixtures/make_fixtures.py >/dev/null && uv run python -m tests.fixtures.make_lease >/dev/null && uv run python -m tests.fixtures.make_career >/dev/null)
 # No Turnstile key = the test stub of the bot check (the same as web/playwright.config.ts).
 export NEXT_PUBLIC_TURNSTILE_SITE_KEY=""
-# Every test comes from 127.0.0.1: high daily limits for the lease checker.
+# Every test comes from 127.0.0.1: high daily limits for the two public pages.
 export LEASE_ANALYSES_PER_DAY_IP=1000 LEASE_ANALYSES_PER_DAY_TOTAL=1000 LEASE_EXPORTS_PER_HOUR_IP=1000 LEASE_QUESTIONS_PER_DAY_IP=1000 LEASE_QUESTIONS_PER_DAY_TOTAL=1000
+export CAREER_ANALYSES_PER_DAY_IP=1000 CAREER_ANALYSES_PER_DAY_USER=1000 CAREER_ANALYSES_PER_DAY_TOTAL=1000 CAREER_ATTEMPTS_PER_MINUTE_IP=1000 CAREER_EXPORTS_PER_HOUR_IP=1000 CAREER_QUESTIONS_PER_DAY_IP=1000 CAREER_QUESTIONS_PER_DAY_USER=1000 CAREER_QUESTIONS_PER_DAY_TOTAL=1000
 if [[ "${1:-}" != "--no-build" ]]; then
   (cd "$ROOT/web" && npm run build)
 fi

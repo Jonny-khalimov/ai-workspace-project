@@ -201,6 +201,7 @@ def test_production_app_hides_docs_and_dev_routes(monkeypatch: pytest.MonkeyPatc
     for key, value in SAFE_PRODUCTION.items():
         env = json.dumps(value) if isinstance(value, list) else str(value)
         monkeypatch.setenv(key.upper(), env)
+    monkeypatch.setenv("TURNSTILE_SECRET_KEY", "")  # a developer's .env may hold Cloudflare's testing key
     get_settings.cache_clear()
     saved = sys.modules.pop("app.main", None)
     try:

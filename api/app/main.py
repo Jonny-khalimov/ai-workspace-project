@@ -18,16 +18,21 @@ from app.middleware import RequestContextMiddleware, TrustedHostExceptHealth
 from app.privacy import router as privacy_router
 from app.teams import router as teams_router
 from app.worker_keys import router as worker_keys_router
+from apps.career.router import router as career_router
+from apps.career.service import CareerService
 from apps.documents.agent import router as agent_router
 from apps.documents.chat import router as chat_router
 from apps.documents.router import router as documents_router
 from apps.documents.search import router as search_router
 from apps.documents.translation import router as translation_router
+from apps.hiring.router import router as hiring_router
+from apps.hiring.worker import HiringWorker
 from apps.lease.router import router as lease_router
 from apps.lease.service import LeaseService
 from apps.meetings.router import router as meetings_router
 from apps.meetings.worker import MeetingWorker, WorkerOptions
 from core.agents.service import open_checkpointer
+from core.career.engine import CareerEngine
 from core.db import create_pool
 from core.email import create_email_sender
 from core.llm.gateway import LLMGateway
@@ -82,14 +87,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.agent_checkpointer = checkpointer
     app.state.email_sender = create_email_sender(settings)
     app.state.lease = LeaseService(settings, llm_gateway, pool)  # Feature 4: the public lease checker
+    career_engine = app.state.career_engine = CareerEngine(settings, llm_gateway)  # Feature 5: one engine, two doors
+    app.state.career = CareerService(settings, llm_gateway, pool, career_engine)
     # Feature 3: works through the meeting jobs, first the ones a restart interrupted.
     app.state.meeting_worker = MeetingWorker(pool, llm_gateway, WorkerOptions.from_settings(settings))
     app.state.meeting_worker.start()
+    app.state.hiring_worker = HiringWorker(pool, llm_gateway, career_engine, settings)
+    app.state.hiring_worker.start()
     try:
         yield
     finally:
         await app.state.meeting_worker.aclose()  # first: gives its job back, for the next start
+        await app.state.hiring_worker.aclose()
         await app.state.lease.aclose()
+        await app.state.career.aclose()
+        await career_engine.aclose()
         await checkpoint_pool.close()
         await llm_gateway.aclose()  # first: flushes queued usage rows + quota deltas while the pool is open
         await pool.close()
@@ -115,7 +127,7 @@ app.add_middleware(
     RequestContextMiddleware,
     max_body_bytes=settings.max_request_body_kb * 1024,
     upload_max_bytes=settings.max_upload_mb * 1024 * 1024 + 64 * 1024,  # + room for the form fields
-    upload_paths=("/documents", "/lease/extract", "/lease/export"),
+    upload_paths=("/documents", "/lease/extract", "/lease/export", "/career/analyze", "/career/ask", "/career/export", "/hiring/applicants"),
     production=settings.is_production,
 )
 app.add_middleware(
@@ -138,6 +150,8 @@ app.include_router(agent_router)
 app.include_router(translation_router)
 app.include_router(meetings_router)
 app.include_router(lease_router)
+app.include_router(career_router)
+app.include_router(hiring_router)
 app.include_router(teams_router)
 app.include_router(worker_keys_router)
 app.include_router(invites_router)

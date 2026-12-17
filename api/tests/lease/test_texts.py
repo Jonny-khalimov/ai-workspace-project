@@ -15,8 +15,8 @@ from apps.lease.export import report_docx, report_pdf
 from apps.lease.money import won_ko
 from apps.lease.schemas import ChatTurn, CheckRequest, SignedReport
 from apps.lease.service import LeaseService
-from apps.lease.signing import SignatureInvalidError, Signer
-from apps.lease.turnstile import DUMMY_TOKEN, FAKE_TOKEN, FakeVerifier, TurnstileVerifier
+from core.security.signing import SignatureInvalidError, Signer
+from core.security.turnstile import DUMMY_TOKEN, FAKE_TOKEN, FakeVerifier, TurnstileVerifier
 from core.llm.errors import AllModelsFailedError
 from tests.lease.conftest import MakeContext, contract, mortgage, registry
 
@@ -151,7 +151,7 @@ def test_sessions() -> None:
     now[0] += 61
     with pytest.raises(SignatureInvalidError):
         signer.read_session(token)
-    assert Signer.from_secret("s", 1).key == Signer.from_secret("s", 1).key != Signer.from_secret("t", 1).key
+    assert Signer.from_secret("s", 1, b"page").key == Signer.from_secret("s", 1, b"page").key != Signer.from_secret("t", 1, b"page").key
 
 
 # --- Turnstile ---------------------------------------------------------------------------------
@@ -171,13 +171,13 @@ async def test_turnstile(body: dict[str, Any], result: str) -> None:
         seen.append(request.content)
         return httpx.Response(200, json=body)
 
-    verifier = TurnstileVerifier("secret", httpx.AsyncClient(transport=httpx.MockTransport(server)))
+    verifier = TurnstileVerifier("secret", "lease", httpx.AsyncClient(transport=httpx.MockTransport(server)))
     assert await verifier.verify("token") == result and seen == [b"secret=secret&response=token"]
     assert await verifier.verify("") == "failed" and len(seen) == 1
 
 
 async def test_turnstile_down_is_closed_not_open() -> None:
-    verifier = TurnstileVerifier("s", httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(502, text="x"))))
+    verifier = TurnstileVerifier("s", "lease", httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(502, text="x"))))
     assert await verifier.verify("token") == "unavailable"
 
 

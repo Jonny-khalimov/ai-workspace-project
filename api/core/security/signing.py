@@ -14,12 +14,20 @@ import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-
-from apps.lease.schemas import Report
+from datetime import datetime
+from typing import Protocol
 
 
 class SignatureInvalidError(Exception):
     """Changed, made with another key, or expired."""
+
+
+class Signable(Protocol):
+    """A report (a pydantic model with a creation time)."""
+
+    @property
+    def created_at(self) -> datetime: ...
+    def model_dump_json(self) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -29,12 +37,13 @@ class Signer:
     clock: Callable[[], float] = time.time
 
     @classmethod
-    def from_secret(cls, secret: str | None, ttl_s: int) -> "Signer":
+    def from_secret(cls, secret: str | None, ttl_s: int, label: bytes) -> "Signer":
         """The key is derived from TURNSTILE_SECRET_KEY (one secret less to configure). Without it
-        (fake mode) a random key per process is enough."""
+        (fake mode) a random key per process is enough. `label`: one key per feature, so a signature of
+        one page never counts on another."""
         if not secret:
             return cls(secrets.token_bytes(32), ttl_s)
-        return cls(hmac.new(secret.encode(), b"ai-workspace/lease/v1", hashlib.sha256).digest(), ttl_s)
+        return cls(hmac.new(secret.encode(), label, hashlib.sha256).digest(), ttl_s)
 
     def _mac(self, purpose: str, data: bytes) -> str:
         return hmac.new(self.key, purpose.encode() + b"\0" + data, hashlib.sha256).hexdigest()
@@ -57,10 +66,10 @@ class Signer:
             raise SignatureInvalidError
         return str(data["id"])
 
-    def sign_report(self, report: Report) -> str:
+    def sign_report(self, report: Signable) -> str:
         return self._mac("report", report.model_dump_json().encode())
 
-    def check_report(self, report: Report, signature: str) -> None:
+    def check_report(self, report: Signable, signature: str) -> None:
         if not hmac.compare_digest(signature.encode(), self.sign_report(report).encode()):
             raise SignatureInvalidError
         if report.created_at.timestamp() + self.ttl_s < self.clock():

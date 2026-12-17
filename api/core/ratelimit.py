@@ -108,6 +108,15 @@ def configured_limits(s: Settings) -> dict[str, Limit]:
         "lease_ask_total_day": Limit("lease_ask_total_day", s.lease_questions_per_day_total, day),
         "lease_session_checks": Limit("lease_session_checks", s.lease_checks_per_session, day),
         "lease_export_hour": Limit("lease_export_hour", s.lease_exports_per_hour_ip, hour),
+        "career_attempt_minute": Limit("career_attempt_minute", s.career_attempts_per_minute_ip, minute),
+        "career_ip_day": Limit("career_ip_day", s.career_analyses_per_day_ip, day),
+        "career_user_day": Limit("career_user_day", s.career_analyses_per_day_user, day),
+        "career_total_day": Limit("career_total_day", s.career_analyses_per_day_total, day),
+        "career_ask_ip_day": Limit("career_ask_ip_day", s.career_questions_per_day_ip, day),
+        "career_ask_user_day": Limit("career_ask_user_day", s.career_questions_per_day_user, day),
+        "career_ask_total_day": Limit("career_ask_total_day", s.career_questions_per_day_total, day),
+        "career_export_hour": Limit("career_export_hour", s.career_exports_per_hour_ip, hour),
+        "hiring_upload_hour": Limit("hiring_upload_hour", s.hiring_uploads_per_hour, hour),
         "privacy_hour": Limit("privacy_hour", s.privacy_rate_limit_per_hour, hour),
     }
 
