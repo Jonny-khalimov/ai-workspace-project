@@ -3,7 +3,7 @@
  * approval_required) and the approval / download endpoints.
  */
 
-import { API_URL, api, getToken, toApiError } from "@/lib/api";
+import { API_URL, api, apiFetch, getToken, toApiError } from "@/lib/api";
 import { type ChatEvent, type Citation, streamEvents } from "@/lib/chat";
 
 export type AgentStep = {
@@ -136,7 +136,7 @@ export function rejectAction(id: string, onEvent: (e: ChatEvent) => void, signal
 
 /** Download an authenticated file (the browser can't add the Authorization header to a plain link). */
 export async function downloadFile(path: string, fallbackName: string): Promise<void> {
-  const res = await fetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${await getToken()}` } });
+  const res = await apiFetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${await getToken()}` } });
   if (!res.ok) throw toApiError(res.status, await res.json().catch(() => null));
   const disposition = res.headers.get("Content-Disposition") ?? "";
   const match = disposition.match(/filename\*=UTF-8''([^;]+)/);

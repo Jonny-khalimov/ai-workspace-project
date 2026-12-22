@@ -4,8 +4,11 @@ import { citationHref } from "@/components/chat/citation-chip";
 import type { Recipient } from "@/lib/agent";
 import type { Citation } from "@/lib/chat";
 import { translate, type Translate } from "@/lib/i18n";
+import { allKorean } from "@/lib/i18n/messages/ko";
+import { registerMessages } from "@/lib/i18n/store";
 import { formatClock, formatOfFile, linkMembers, meetingLabel, type Segment, segmentAt, toPerson } from "@/lib/meetings";
 
+registerMessages("ko", allKorean);
 const ko: Translate = (key, params) => translate("ko", key, params);
 
 const member = (user_id: string, full_name: string, email: string): Recipient => ({ user_id, full_name, email, is_me: false });

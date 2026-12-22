@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { CareerView } from "@/components/career/career-view";
+import { PublicPage } from "@/components/site/public-page";
 
 export const metadata: Metadata = {
   title: "이력서·채용공고 분석 | Career assistant",
@@ -9,5 +10,9 @@ export const metadata: Metadata = {
 
 /** Public page: no login. Nothing is stored (see components/career/career-view.tsx). */
 export default function CareerPage() {
-  return <CareerView />;
+  return (
+    <PublicPage title="career.title">
+      <CareerView />
+    </PublicPage>
+  );
 }

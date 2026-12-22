@@ -1,18 +1,23 @@
 "use client";
 
-import { ExternalLink, Languages, RotateCcw, Scale } from "lucide-react";
-import Link from "next/link";
+import { ExternalLink, RotateCcw, Scale } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 
-import { FactsForm } from "@/components/lease/facts-form";
-import { ReportView } from "@/components/lease/report-view";
+
+import { ErrorState } from "@/components/error-state";
 import { UploadStep } from "@/components/lease/upload-step";
+import { StepLoading } from "@/components/site/step-loading";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/lib/i18n";
 import { checkFacts, leaseError } from "@/lib/lease/api";
 import type { Page } from "@/lib/lease/pages";
 import type { Extraction, Facts, SignedReport } from "@/lib/lease/types";
 import { cn } from "@/lib/utils";
+
+// Steps 2 and 3 load when the visitor gets there: the first screen only needs the upload step.
+const FactsForm = dynamic(() => import("@/components/lease/facts-form").then((m) => m.FactsForm), { loading: () => <StepLoading /> });
+const ReportView = dynamic(() => import("@/components/lease/report-view").then((m) => m.ReportView), { loading: () => <StepLoading /> });
 
 const RESOURCES = [
   ["hug", "https://www.khug.or.kr/jeonse/"],
@@ -28,7 +33,7 @@ const NO_PAGES: { contract: Page[]; registry: Page[] } = { contract: [], registr
  * memory): the server keeps nothing, and leaving the page deletes everything.
  */
 export function LeaseView() {
-  const { t, locale, setLocale } = useI18n();
+  const { t } = useI18n();
   const [pages, setPages] = useState(NO_PAGES);
   const [redacted, setRedacted] = useState<Blob[]>([]);
   const [extraction, setExtraction] = useState<Extraction | null>(null);
@@ -72,24 +77,11 @@ export function LeaseView() {
       <Scale className="mt-0.5 size-4 shrink-0" aria-hidden /> {t("lease.disclaimer")}
     </p>
   );
-  const failure = error && (
-    <p className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive" role="alert" data-testid="lease-error">
-      {error}
-    </p>
-  );
+  const failure = error && <ErrorState compact message={error} testId="lease-error" />;
 
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-5 p-4 pb-12 sm:p-8">
+    <div className="flex flex-col gap-5">
       <header className="flex flex-col gap-3">
-        <div className="flex items-center justify-between">
-          <Link href="/" className="text-sm text-muted-foreground">
-            {t("lease.home")}
-          </Link>
-          <Button variant="outline" onClick={() => setLocale(locale === "ko" ? "en" : "ko")} aria-label={t("lease.language")} data-testid="lease-language">
-            <Languages /> {locale === "ko" ? "English" : "한국어"}
-          </Button>
-        </div>
-        <h1 className="text-2xl font-bold break-keep sm:text-3xl">{t("lease.title")}</h1>
         {step === "upload" && (
           <div className="flex flex-col gap-1 leading-relaxed text-muted-foreground">
             <p>{t("lease.intro1")}</p>
@@ -100,7 +92,7 @@ export function LeaseView() {
         {disclaimer}
       </header>
 
-      <div ref={top} className="scroll-mt-4">
+      <div ref={top} className="scroll-mt-header">
         <ol className="grid grid-cols-3 gap-2 text-center text-sm" aria-label={t("lease.steps.label")}>
           {STEPS.map((name, i) => (
             <li
@@ -173,10 +165,7 @@ export function LeaseView() {
           </ul>
         </section>
         {step !== "upload" && disclaimer}
-        <Link href="/privacy" className="text-center text-xs text-muted-foreground underline">
-          {t("lease.upload.privacyLink")}
-        </Link>
       </footer>
-    </main>
+    </div>
   );
 }

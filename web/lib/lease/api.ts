@@ -2,7 +2,7 @@
  * The public lease API. It works without a login; with one, the token is sent too (higher limits).
  */
 
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, isNetworkError } from "@/lib/api";
 import { type Locale, type MessageKey, readLocale, translate } from "@/lib/i18n";
 import type { Answer, ChatTurn, Extraction, Facts, SignedReport } from "@/lib/lease/types";
 import { authHeader, postForm } from "@/lib/public-page";
@@ -36,7 +36,8 @@ export function leaseError(err: unknown): string {
   if (err instanceof ApiError) {
     const key = (err.limit && LIMITS[err.limit]) || (err.code && MESSAGES[err.code]);
     if (key) return translate(locale, key);
-    if (err.status === 429 || err.status === 413) return err.message; // already translated in lib/api.ts
+    // Rate limits, too large, API unreachable or too slow, server errors: already translated in lib/api.ts.
+    if (err.status === 429 || err.status === 413 || isNetworkError(err) || err.status >= 500) return err.message;
   }
   return translate(locale, err instanceof TypeError ? "lease.errors.network" : "lease.errors.other");
 }

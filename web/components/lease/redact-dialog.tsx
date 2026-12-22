@@ -37,7 +37,7 @@ export function PageCanvas({ page, width, className }: { page: Page; width?: num
 function BoxView({ box, draft = false }: { box: Box; draft?: boolean }) {
   return (
     <div
-      className={cn("pointer-events-none absolute bg-black", draft && "opacity-60")}
+      className={cn("pointer-events-none absolute bg-redact", draft && "opacity-60")}
       style={{ left: percent(box.x), top: percent(box.y), width: percent(box.width), height: percent(box.height) }}
       data-testid={draft ? undefined : "redaction-box"}
     />

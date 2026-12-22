@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { MEETING_WAV, RULES_DOCX, newAccount, signUpNewOrg } from "./helpers";
+import { MEETING_WAV, newAccount, open, RULES_DOCX, signUpNewOrg } from "./helpers";
 
 /**
  * Feature 3 (LLM_MODE=fake): recording -> transcript -> minutes -> chat citation with a time.
@@ -25,7 +25,7 @@ test.afterAll(async () => {
 });
 
 async function openForm(title: string): Promise<void> {
-  await page.goto("/workspace/meetings");
+  await open(page, "/workspace/meetings");
   await page.getByTestId("new-meeting").click();
   await page.waitForURL(/\/workspace\/meetings\/new/);
   await page.getByTestId("meeting-title").fill(title);
@@ -41,7 +41,7 @@ const audio = () =>
   page.getByTestId("meeting-audio").evaluate((el: HTMLAudioElement) => ({ time: el.currentTime, paused: el.paused, duration: el.duration }));
 
 test("1. the microphone is allowed only on the recorder page", async () => {
-  const policy = async (path: string) => (await page.goto(path))?.headers()["permissions-policy"];
+  const policy = async (path: string) => (await open(page, path))?.headers()["permissions-policy"];
   expect(await policy("/workspace/meetings")).toContain("microphone=()");
   expect(await policy("/workspace/meetings/new")).toContain("microphone=(self)");
 });
@@ -169,7 +169,7 @@ test("6. Word download, and an email that is sent only after approval", async ()
 test("7. chat about the meeting cites it with a time, and the citation opens the recording there", async () => {
   // Each edit above puts the meeting into the search index again, a few seconds later.
   await expect(async () => {
-    await page.goto(meetingUrl);
+    await open(page, meetingUrl);
     await page.getByTestId("meeting-ask").click({ timeout: 2_000 });
     await page.waitForURL(/\/workspace\/chat\?.*doc=/);
     await page.getByTestId("chat-input").fill("광고 예산은 얼마로 결정했나요?");
@@ -218,7 +218,7 @@ test("8. record in the browser with pause, then the same processing", async () =
 });
 
 test("9. delete the meeting", async () => {
-  await page.goto(meetingUrl);
+  await open(page, meetingUrl);
   await page.getByTestId("meeting-delete").click();
   await page.getByTestId("meeting-delete-confirm").click();
   await page.waitForURL(/\/workspace\/meetings(\?|$)/);

@@ -77,7 +77,7 @@ export function ResultCard({ result, rank, debug }: Props) {
 
 /** Rerank score 0-10 as a small bar. */
 export function RerankBar({ score }: { score: number }) {
-  const tone = score >= 7 ? "bg-emerald-500" : score >= 4 ? "bg-amber-500" : "bg-muted-foreground/40";
+  const tone = score >= 7 ? "bg-success" : score >= 4 ? "bg-warning" : "bg-muted-foreground/40";
   return (
     <span className="ml-auto flex items-center gap-1.5 text-xs tabular-nums text-muted-foreground" title="Rerank score (0-10)">
       <span className="h-1.5 w-16 overflow-hidden rounded-full bg-muted" aria-hidden>
@@ -96,7 +96,7 @@ export function ScoreRow({ result }: { result: SearchResult }) {
     </span>
   );
   return (
-    <div className="flex flex-wrap gap-1.5 font-mono text-[11px]">
+    <div className="flex flex-wrap gap-1.5 font-mono text-2xs">
       {item("keyword", s.keyword_rank != null ? `#${s.keyword_rank} (${s.keyword_score})` : "–")}
       {item("vector", s.vector_rank != null ? `#${s.vector_rank} (sim ${s.vector_similarity})` : "–")}
       {item("rrf", s.rrf.toFixed(4))}
@@ -115,7 +115,7 @@ function highlight(text: string, terms: string[]): ReactNode {
   const lower = new Set(unique.map((t) => t.toLowerCase()));
   return text.split(pattern).map((part, i) =>
     lower.has(part.toLowerCase()) ? (
-      <mark key={i} className="rounded-sm bg-yellow-200 px-0.5 text-inherit dark:bg-yellow-500/30">
+      <mark key={i} className="rounded-sm bg-highlight px-0.5 text-inherit">
         {part}
       </mark>
     ) : (

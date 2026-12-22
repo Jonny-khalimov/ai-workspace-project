@@ -95,7 +95,7 @@ function ChunkCard({ chunk, showTerms, focused, ref }: ChunkCardProps) {
         {chunk.injection_flagged && (
           <Badge
             variant="outline"
-            className="gap-1 border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+            className="gap-1 border-warning-border bg-warning-subtle text-warning-foreground"
             title={t("docs.injection.flaggedHint")}
           >
             <TriangleAlert className="size-3" />

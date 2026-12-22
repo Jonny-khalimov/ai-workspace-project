@@ -21,7 +21,9 @@ export function SignupCheckEmail({ email }: { email: string }) {
     <Card role="status" className="w-full max-w-md" data-testid="signup-check-email">
       <CardHeader>
         <MailCheck className="mb-2 size-8 text-primary" aria-hidden />
-        <CardTitle>{t("signup.checkEmailTitle")}</CardTitle>
+        <CardTitle>
+          <h1>{t("signup.checkEmailTitle")}</h1>
+        </CardTitle>
         <CardDescription className="break-words">{t("signup.checkEmailSent", { email })}</CardDescription>
       </CardHeader>
       <CardContent>

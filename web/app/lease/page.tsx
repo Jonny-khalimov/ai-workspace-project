@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { LeaseView } from "@/components/lease/lease-view";
+import { PublicPage } from "@/components/site/public-page";
 
 export const metadata: Metadata = {
   title: "전세·월세 계약서 위험 분석 | Lease contract checker",
@@ -9,5 +10,9 @@ export const metadata: Metadata = {
 
 /** Public page: no login. Everything happens in the browser (see components/lease/lease-view.tsx). */
 export default function LeasePage() {
-  return <LeaseView />;
+  return (
+    <PublicPage title="lease.title">
+      <LeaseView />
+    </PublicPage>
+  );
 }

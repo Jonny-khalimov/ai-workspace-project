@@ -125,7 +125,7 @@ function ActionRow({ item, sources, onToggle, onConfirmOwner, onEdit, onDelete }
               onClick={onConfirmOwner}
               title={t("meetings.actions.checkOwnerHint")}
               aria-label={`${t("meetings.actions.checkOwner")}: ${t("meetings.actions.checkOwnerHint")}`}
-              className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 font-medium text-amber-900 hover:bg-amber-200 dark:bg-amber-950 dark:text-amber-200"
+              className="inline-flex items-center gap-1 rounded bg-warning-subtle px-1.5 font-medium text-warning-foreground ring-1 ring-warning-border hover:ring-warning"
               data-testid="action-check-owner"
             >
               <TriangleAlert className="size-3" />

@@ -9,7 +9,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { reportLoginFailed } from "@/lib/activity";
 import { useI18n } from "@/lib/i18n";
-import { createClient } from "@/lib/supabase/client";
+
+/** The Supabase client (~60 KB) is only needed when the form is sent, so it loads then. */
+const loadSupabase = () => import("@/lib/supabase/client").then((m) => m.createClient());
 
 /** Login with email + password (Supabase Auth). Sign-up lives in signup-form.tsx. */
 export function LoginForm() {
@@ -25,7 +27,7 @@ export function LoginForm() {
     setPending(true);
     const form = new FormData(event.currentTarget);
     const email = String(form.get("email")).trim();
-    const { error } = await createClient().auth.signInWithPassword({
+    const { error } = await (await loadSupabase()).auth.signInWithPassword({
       email,
       password: String(form.get("password")),
     });
@@ -45,7 +47,10 @@ export function LoginForm() {
   return (
     <Card className="w-full max-w-sm">
       <CardHeader>
-        <CardTitle>{t("auth.login")}</CardTitle>
+        <CardTitle>
+          {/* The page title (h1): login has no other heading. */}
+          <h1>{t("auth.login")}</h1>
+        </CardTitle>
         <CardDescription>{t("auth.loginDescription")}</CardDescription>
       </CardHeader>
       <form onSubmit={handleSubmit}>

@@ -98,7 +98,7 @@ function SpeakerChip({ meetingId, label, others, linked, color, onChanged }: Chi
         <form onSubmit={(e) => void save(e)} className="flex flex-col gap-2">
           <Label htmlFor={`speaker-${label}`}>{t("meetings.speakers.name")}</Label>
           <PersonInput id={`speaker-${label}`} value={name} onChange={setName} placeholder={label} autoFocus data-testid="speaker-name" />
-          {merges && <p className="text-xs text-amber-700 dark:text-amber-400">{t("meetings.speakers.merge", { name: person.name })}</p>}
+          {merges && <p className="text-xs text-warning-foreground">{t("meetings.speakers.merge", { name: person.name })}</p>}
           <Button type="submit" size="sm" disabled={!person || saving} data-testid="speaker-save">
             {t("common.save")}
           </Button>

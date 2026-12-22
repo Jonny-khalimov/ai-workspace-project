@@ -3,6 +3,7 @@
 import { Loader2, Plus, Sparkles, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
+import { ErrorState } from "@/components/error-state";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -116,7 +117,7 @@ export function OpeningForm({ initial, submitLabel, onSubmit }: { initial?: Open
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           {blocked.length > 0 && (
-            <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100" data-testid="blocked-criteria">
+            <p className="rounded-lg border border-warning-border bg-warning-subtle p-3 text-sm text-warning-foreground" data-testid="blocked-criteria">
               {t("hiring.form.blocked", { items: blocked.join(", ") })}
             </p>
           )}
@@ -170,11 +171,7 @@ export function OpeningForm({ initial, submitLabel, onSubmit }: { initial?: Open
         </CardContent>
       </Card>
 
-      {error && (
-        <p className="text-sm text-destructive" role="alert" data-testid="opening-error">
-          {error}
-        </p>
-      )}
+      {error && <ErrorState compact message={error} testId="opening-error" />}
       <Button type="submit" className="w-fit" disabled={busy !== null || !title.trim() || !rows.some((r) => r.text.trim())} data-testid="opening-save">
         {busy === "save" && <Loader2 className="animate-spin" />} {submitLabel}
       </Button>

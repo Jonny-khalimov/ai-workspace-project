@@ -12,9 +12,9 @@ import { cn } from "@/lib/utils";
 
 /** Icon + word + color: a status is never shown by color alone. */
 const LOOK: Record<RequirementResult["status"], { icon: typeof CircleCheck; text: string }> = {
-  met: { icon: CircleCheck, text: "text-emerald-700 dark:text-emerald-400" },
-  weak: { icon: CircleAlert, text: "text-amber-700 dark:text-amber-400" },
-  missing: { icon: CircleX, text: "text-red-700 dark:text-red-400" },
+  met: { icon: CircleCheck, text: "text-success-foreground" },
+  weak: { icon: CircleAlert, text: "text-warning-foreground" },
+  missing: { icon: CircleX, text: "text-danger-foreground" },
   unscored: { icon: CircleHelp, text: "text-muted-foreground" },
 };
 

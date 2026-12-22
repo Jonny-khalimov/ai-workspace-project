@@ -6,10 +6,15 @@ import { describe, expect, it } from "vitest";
 import { ReportView } from "@/components/lease/report-view";
 import { toApiError } from "@/lib/api";
 import { I18nProvider } from "@/lib/i18n";
+import { allKorean } from "@/lib/i18n/messages/ko";
+import { registerMessages } from "@/lib/i18n/store";
 import { leaseError } from "@/lib/lease/api";
 import { formatWon, parseAmount } from "@/lib/lease/format";
 import { boxFrom, boxPixels, detectType, fitSize } from "@/lib/lease/pages";
 import type { Report, Text } from "@/lib/lease/types";
+
+// errorMessage() translates outside React, from the shared store the providers fill in the app.
+registerMessages("ko", allKorean);
 
 describe("redaction", () => {
   it("accepts a drag in any direction and keeps the box on the page", () => {
@@ -99,7 +104,7 @@ describe("the report shows untrusted text as plain text", () => {
 
   it("escapes every field", () => {
     const html = renderToStaticMarkup(
-      <I18nProvider>
+      <I18nProvider messages={allKorean}>
         <ReportView signed={{ report, signature: "s" }} redacted={[]}>
           {null}
         </ReportView>

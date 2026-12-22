@@ -18,6 +18,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  SunMoon,
   Trash2,
   UserSearch,
   Users,
@@ -29,6 +30,7 @@ import { toast } from "sonner";
 
 import { ActivityBell } from "@/components/activity/activity-bell";
 import { DeleteAccountDialog } from "@/components/privacy/delete-dialogs";
+import { useTheme } from "@/components/theme/use-theme";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -46,6 +48,7 @@ import { type AgentSettings, getAgentSettings } from "@/lib/agent";
 import { errorMessage } from "@/lib/api";
 import { type Locale, type MessageKey, translate, useI18n } from "@/lib/i18n";
 import { createClient } from "@/lib/supabase/client";
+import { THEME_CHOICES } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { type AnswerLanguage, useWorkspace } from "@/lib/workspace";
 
@@ -179,6 +182,7 @@ function NavLinks({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: 
             href={withTeam(item.href)}
             onClick={onNavigate}
             aria-current={active ? "page" : undefined}
+            data-testid={`side-${item.href.split("/").pop()}`}
             title={collapsed ? t(item.label) : undefined}
             className={cn(
               "flex h-9 items-center gap-3 rounded-md px-3 text-sm transition-colors hover:bg-muted",
@@ -223,6 +227,7 @@ const ANSWER_LANGUAGES: AnswerLanguage[] = ["auto", "ko", "en"];
 
 function UserMenu() {
   const { t, locale, setLocale } = useI18n();
+  const { choice: theme, setChoice: setTheme } = useTheme();
   const { me, answerLanguage, setAnswerLanguage } = useWorkspace();
   const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
@@ -247,8 +252,8 @@ function UserMenu() {
 
   // UI language and answer language are separate settings. Switching the UI to English
   // suggests (never forces) English answers too, e.g. for a foreign worker.
-  function changeLocale(next: Locale) {
-    setLocale(next);
+  async function changeLocale(next: Locale) {
+    await setLocale(next); // resolves once the English text is loaded
     if (next === "en" && answerLanguage !== "en") {
       // `t` still has the old language in this render: translate with the new one.
       toast(translate(next, "user.suggestEnglishTitle"), {
@@ -296,9 +301,22 @@ function UserMenu() {
             {t("user.language")}
           </DropdownMenuLabel>
           {(["ko", "en"] as const).map((l) => (
-            <DropdownMenuItem key={l} onClick={() => changeLocale(l)} closeOnClick={false}>
+            <DropdownMenuItem key={l} onClick={() => void changeLocale(l)} closeOnClick={false} data-testid={`language-${l}`}>
               <Check className={cn("size-4", locale === l ? "opacity-100" : "opacity-0")} />
               {l === "ko" ? t("user.korean") : t("user.english")}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel className="flex items-center gap-1.5">
+            <SunMoon className="size-3.5" />
+            {t("site.theme.label")}
+          </DropdownMenuLabel>
+          {THEME_CHOICES.map((value) => (
+            <DropdownMenuItem key={value} onClick={() => setTheme(value)} closeOnClick={false} data-testid={`theme-${value}`}>
+              <Check className={cn("size-4", theme === value ? "opacity-100" : "opacity-0")} />
+              {t(`site.theme.${value}`)}
             </DropdownMenuItem>
           ))}
         </DropdownMenuGroup>

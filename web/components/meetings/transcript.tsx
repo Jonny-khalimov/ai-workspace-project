@@ -7,12 +7,12 @@ import { formatClock, type Segment, segmentAt } from "@/lib/meetings";
 import { cn } from "@/lib/utils";
 
 const COLORS = [
-  "text-blue-700 dark:text-blue-400",
-  "text-emerald-700 dark:text-emerald-400",
-  "text-violet-700 dark:text-violet-400",
-  "text-orange-700 dark:text-orange-400",
-  "text-pink-700 dark:text-pink-400",
-  "text-cyan-700 dark:text-cyan-400",
+  "text-label-blue",
+  "text-success-foreground",
+  "text-label-violet",
+  "text-label-orange",
+  "text-label-pink",
+  "text-label-cyan",
 ];
 
 /** The speakers in the order in which they first speak. */

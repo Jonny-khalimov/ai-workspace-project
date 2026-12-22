@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { RULES_DOCX, newAccount, signUpNewOrg, uploadAndWaitReady } from "./helpers";
+import { newAccount, open, RULES_DOCX, signUpNewOrg, uploadAndWaitReady } from "./helpers";
 
 /**
  * Feature 2 (LLM_MODE=fake): English answer mode for a foreign worker and document translation.
@@ -16,7 +16,7 @@ let page: Page;
 test.beforeAll(async ({ browser }) => {
   page = await browser.newPage();
   await signUpNewOrg(page, user);
-  await page.goto("/workspace/documents");
+  await open(page, "/workspace/documents");
   await uploadAndWaitReady(page, RULES_DOCX);
 });
 
@@ -25,7 +25,7 @@ test.afterAll(async () => {
 });
 
 test("1. English answer mode: a Korean question gets an English answer with a Korean citation", async () => {
-  await page.goto("/workspace/chat");
+  await open(page, "/workspace/chat");
   await page.getByTestId("user-menu").click();
   await Promise.all([
     page.waitForResponse((r) => r.url().endsWith("/me/preferences") && r.ok()),
@@ -53,7 +53,7 @@ test("1. English answer mode: a Korean question gets an English answer with a Ko
 });
 
 test("2. translate the 취업규칙 to English: side-by-side view with article labels", async () => {
-  await page.goto("/workspace/documents");
+  await open(page, "/workspace/documents");
   await page.getByTestId("document-row").first().getByRole("link").first().click();
   await page.waitForURL(/\/workspace\/documents\/[0-9a-f-]+/);
   await page.getByTestId("translate-button").click();

@@ -17,6 +17,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { ErrorState } from "@/components/error-state";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -262,7 +263,7 @@ export function DocumentsView() {
         <CardHeader>
           <CardTitle>{scope === "private" ? t("docs.scope.private") : t("docs.list.title")}</CardTitle>
           <CardDescription>
-            {busy ? t("docs.list.refreshing") : current ? t("docs.list.total", { n: current.total }) : t("common.loading")}
+            {busy ? t("docs.list.refreshing") : current ? t("docs.list.total", { n: current.total }) : loadError ? null : t("common.loading")}
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
@@ -313,7 +314,7 @@ export function DocumentsView() {
           )}
 
           {loadError ? (
-            <p className="text-sm text-destructive">{loadError}</p>
+            <ErrorState message={loadError} onRetry={refresh} />
           ) : loading && !current ? (
             <RowsSkeleton rows={5} />
           ) : current && current.items.length === 0 ? (

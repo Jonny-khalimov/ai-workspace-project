@@ -76,7 +76,7 @@ export function ActivityBell() {
         <Bell />
         {count > 0 && (
           <span
-            className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] leading-none font-semibold text-white"
+            className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-2xs leading-none font-semibold text-on-danger"
             data-testid="activity-unread"
           >
             {count > 99 ? "99+" : count}

@@ -266,8 +266,8 @@ export function ApprovalCard({ approval, state, onApprove, onReject }: Props) {
       )}
 
       {risk && (
-        <div className="flex flex-col gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs" role="alert">
-          <p className="flex items-start gap-1.5 font-medium text-amber-700 dark:text-amber-400">
+        <div className="flex flex-col gap-2 rounded-md border border-warning-border bg-warning-subtle p-2.5 text-xs" role="alert">
+          <p className="flex items-start gap-1.5 font-medium text-warning-foreground">
             <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
             {risk.flagged_sources > 0 ? t("agent.riskFlagged") : t("agent.riskUnscanned")}
           </p>
@@ -300,7 +300,7 @@ export function ApprovalCard({ approval, state, onApprove, onReject }: Props) {
           </Button>
         </div>
       ) : state.status === "executed" ? (
-        <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-emerald-600">
+        <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-success-foreground">
           {isEmail ? t("agent.sent", { time: state.time ?? "" }) : t("agent.created", { time: state.time ?? "" })}
           {state.demo && (
             <span className="w-full text-xs font-normal text-muted-foreground" data-testid="email-demo-note">

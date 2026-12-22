@@ -83,7 +83,7 @@ export function MinutesView({ meetingId, minutes, versions, sources, actions, on
         )}
       </div>
       {older ? (
-        <p className="text-sm text-amber-700 dark:text-amber-400">{t("meetings.minutes.oldVersion")}</p>
+        <p className="text-sm text-warning-foreground">{t("meetings.minutes.oldVersion")}</p>
       ) : (
         shown.by_ai && <p className="text-xs text-muted-foreground">{t("meetings.minutes.check")}</p>
       )}

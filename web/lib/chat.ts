@@ -5,7 +5,7 @@
  */
 
 import type { AgentInfo, AgentStep, Approval, Artifact } from "@/lib/agent";
-import { API_URL, api, getToken, toApiError } from "@/lib/api";
+import { API_URL, api, apiFetch, getToken, toApiError } from "@/lib/api";
 import type { MeetingRef } from "@/lib/meetings";
 
 export type Citation = {
@@ -113,7 +113,7 @@ export async function streamEvents(
   onEvent: (event: ChatEvent) => void,
   signal: AbortSignal,
 ): Promise<void> {
-  const res = await fetch(`${API_URL}${path}`, {
+  const res = await apiFetch(`${API_URL}${path}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${await getToken()}`, "Content-Type": "application/json" },
     body: JSON.stringify(body),

@@ -3,6 +3,10 @@ import { type ReactNode, Suspense } from "react";
 
 import { AppShell } from "@/components/shell/app-shell";
 import { ShellSkeleton } from "@/components/shell/skeletons";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { I18nProvider } from "@/lib/i18n";
+import { career } from "@/lib/i18n/messages/ko/career";
+import { workspace } from "@/lib/i18n/messages/ko/workspace";
 import { createClient } from "@/lib/supabase/server";
 import { type AnswerLanguage, WorkspaceProvider } from "@/lib/workspace";
 
@@ -17,10 +21,15 @@ function toAnswerLanguage(value: string | null | undefined): AnswerLanguage {
  */
 export default function WorkspaceLayout({ children }: { children: ReactNode }) {
   return (
-    // Reading cookies is per-request work, so it sits inside <Suspense> (cacheComponents).
-    <Suspense fallback={<ShellSkeleton />}>
-      <Shell>{children}</Shell>
-    </Suspense>
+    // Workspace text (+ career text, used by hiring). Tooltips are only used inside the workspace.
+    <I18nProvider messages={{ workspace, career }}>
+      <TooltipProvider>
+        {/* Reading cookies is per-request work, so it sits inside <Suspense> (cacheComponents). */}
+        <Suspense fallback={<ShellSkeleton />}>
+          <Shell>{children}</Shell>
+        </Suspense>
+      </TooltipProvider>
+    </I18nProvider>
   );
 }
 

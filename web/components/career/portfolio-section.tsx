@@ -11,9 +11,9 @@ import { pick } from "@/lib/public-page";
 import { cn } from "@/lib/utils";
 
 const SIGNAL = {
-  good: { icon: CircleCheck, text: "text-emerald-700 dark:text-emerald-400" },
-  partial: { icon: CircleDashed, text: "text-amber-700 dark:text-amber-400" },
-  missing: { icon: CircleX, text: "text-red-700 dark:text-red-400" },
+  good: { icon: CircleCheck, text: "text-success-foreground" },
+  partial: { icon: CircleDashed, text: "text-warning-foreground" },
+  missing: { icon: CircleX, text: "text-danger-foreground" },
   unknown: { icon: CircleHelp, text: "text-muted-foreground" },
 } as const;
 

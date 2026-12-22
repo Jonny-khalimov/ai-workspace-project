@@ -29,7 +29,7 @@ function Delta({ value, metric }: { value: number | null | undefined; metric: ke
   const up = value > 0;
   const flat = Math.abs(value) < 0.005;
   const good = HIGHER_IS_BETTER[metric];
-  const tone = flat || good === undefined ? "text-muted-foreground" : up === good ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400";
+  const tone = flat || good === undefined ? "text-muted-foreground" : up === good ? "text-success-foreground" : "text-danger-foreground";
   const Icon = flat ? Minus : up ? ArrowUpRight : ArrowDownRight;
   return (
     <span className={cn("inline-flex items-center gap-0.5 text-xs tabular-nums", tone)} title={t("admin.kpi.vsPrevious")}>

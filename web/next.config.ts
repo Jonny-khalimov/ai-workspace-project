@@ -11,7 +11,9 @@ import type { NextConfig } from "next";
  * strict alternative (a per-request nonce) needs fully dynamic rendering, which does not work
  * with Partial Prerendering (`cacheComponents`), so we use the "without nonces" policy from the
  * Next.js CSP guide. Our main XSS defence is that React escapes all text and we never use
- * dangerouslySetInnerHTML (see components/__tests__/xss.test.tsx). Listed in SECURITY.md.
+ * dangerouslySetInnerHTML with data (see components/__tests__/xss.test.tsx). The one inline script we
+ * write ourselves (lib/head-script.ts: theme + font class before the first paint) relies on this
+ * policy too, so CSP did not change for it. Listed in SECURITY.md.
  */
 const isDev = process.env.NODE_ENV === "development";
 const isProduction = process.env.NODE_ENV === "production" && process.env.NEXT_PUBLIC_APP_ENV === "production";
@@ -93,6 +95,8 @@ const nextConfig: NextConfig = {
       // Two rules match this page: for the same header the LAST one wins. The policy belongs to the
       // loaded HTML document, so links to this page must do a full page load (see MeetingsView).
       { source: RECORDER_PAGE, headers: [permissions("(self)")] },
+      // Pretendard: the folder name has the version, so a file never changes: cache it for a year.
+      { source: "/fonts/:path*", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
     ];
   },
 };

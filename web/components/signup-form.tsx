@@ -11,8 +11,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { ApiError, errorMessage } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
-import { createClient } from "@/lib/supabase/client";
 import { canonicalKey, checkWorkerKey, getInvitedCompany, reportSignupFailed } from "@/lib/teams";
+
+/** The Supabase client (~60 KB) is only needed when the form is sent, so it loads then. */
+const loadSupabase = () => import("@/lib/supabase/client").then((m) => m.createClient());
 
 export type SignupType = "company" | "worker";
 
@@ -91,7 +93,7 @@ export function SignupForm() {
           return;
         }
       }
-      const { data, error } = await createClient().auth.signUp({
+      const { data, error } = await (await loadSupabase()).auth.signUp({
         email,
         password,
         // Read by the database trigger (handle_new_user), which decides everything.
@@ -126,7 +128,9 @@ export function SignupForm() {
   return (
     <Card className="w-full max-w-md">
       <CardHeader>
-        <CardTitle>{t("signup.title")}</CardTitle>
+        <CardTitle>
+          <h1>{t("signup.title")}</h1>
+        </CardTitle>
         <CardDescription>{worker ? t("signup.workerHint") : t("signup.companyHint")}</CardDescription>
       </CardHeader>
       <form onSubmit={handleSubmit}>

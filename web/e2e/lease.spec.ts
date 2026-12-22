@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { LEASE_FILES, newAccount, signUpNewOrg } from "./helpers";
+import { LEASE_FILES, newAccount, open, signUpNewOrg } from "./helpers";
 
 /**
  * Feature 4 (LLM_MODE=fake): the public lease checker on a phone, without a login.
@@ -10,7 +10,7 @@ test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true
 
 /** Open /lease when the page is interactive (the test stub of the bot check runs after hydration). */
 async function openLease(page: Page): Promise<void> {
-  await page.goto("/lease");
+  await open(page, "/lease");
   await expect(page.getByTestId("lease-todo")).toBeVisible();
   await page.waitForLoadState("networkidle");
 }
@@ -120,7 +120,7 @@ test("risky contract: redact, consent, confirm, report, English, question, PDF",
   // One click: everything in English, with the Korean terms kept in brackets, and no new request.
   let requests = 0;
   page.on("request", (r) => (requests += r.url().includes("/lease/") ? 1 : 0));
-  await page.getByTestId("lease-language").click();
+  await page.getByTestId("site-language").click();
   await expect(page.getByTestId("overall")).toContainText("High risk");
   await expect(high.locator('[data-check="jeonse_ratio"]')).toContainText("전세가율");
   await expect(high.locator('[data-check="jeonse_ratio"] h4')).toContainText(/[A-Za-z]{4,}/);
@@ -169,13 +169,13 @@ test("logged in: the report can be saved as a private document, and the admin se
   await expect(page.getByTestId("lease-saved")).toBeVisible();
 
   // One PDF in "only me", not in the team's documents. (Waiting also leaves no work behind for the next test.)
-  await page.goto("/workspace/documents");
+  await open(page, "/workspace/documents");
   await expect(page.getByTestId("documents-empty")).toBeVisible();
   await page.getByTestId("scope-private").click();
   await expect(page.getByTestId("document-row")).toHaveCount(1);
   await expect(page.getByTestId("document-row")).toHaveAttribute("data-status", "ready", { timeout: 60_000 });
 
-  await page.goto("/workspace/admin");
+  await open(page, "/workspace/admin");
   await expect(page.getByTestId("lease-total-analyses")).toHaveText(/[1-9]/);
   await expect(page.getByTestId("lease-usage")).not.toContainText("홍길동");
 });

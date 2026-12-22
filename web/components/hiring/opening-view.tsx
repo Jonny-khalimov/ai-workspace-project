@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { ErrorState } from "@/components/error-state";
 import { AuditLog } from "@/components/hiring/audit-log";
 import { ConfirmButton } from "@/components/hiring/confirm-button";
 import { HumanBanner, LegalNotes } from "@/components/hiring/gate";
@@ -80,7 +81,7 @@ export function OpeningView() {
     return (
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 p-4 sm:p-8">
         {back}
-        {error ? <p className="text-sm text-destructive">{error}</p> : <RowsSkeleton rows={5} />}
+        {error ? <ErrorState message={error} onRetry={reload} /> : <RowsSkeleton rows={5} />}
       </div>
     );
   }

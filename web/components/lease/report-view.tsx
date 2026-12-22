@@ -22,10 +22,10 @@ const ORDER: Status[] = ["high", "caution", "unknown", "ok"];
 
 /** Icon + word + color: the level is never shown by color alone. */
 const LOOK: Record<Status, { icon: typeof CircleCheck; box: string; text: string }> = {
-  high: { icon: OctagonAlert, box: "border-red-300 bg-red-50 dark:border-red-900 dark:bg-red-950/40", text: "text-red-800 dark:text-red-300" },
-  caution: { icon: CircleAlert, box: "border-amber-300 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/40", text: "text-amber-900 dark:text-amber-300" },
-  unknown: { icon: CircleHelp, box: "border-slate-300 bg-slate-50 dark:border-slate-700 dark:bg-slate-900/40", text: "text-slate-700 dark:text-slate-300" },
-  ok: { icon: CircleCheck, box: "border-emerald-300 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-950/40", text: "text-emerald-800 dark:text-emerald-300" },
+  high: { icon: OctagonAlert, box: "border-danger-border bg-danger-subtle", text: "text-danger-foreground" },
+  caution: { icon: CircleAlert, box: "border-warning-border bg-warning-subtle", text: "text-warning-foreground" },
+  unknown: { icon: CircleHelp, box: "border-border bg-surface-muted", text: "text-foreground-secondary" },
+  ok: { icon: CircleCheck, box: "border-success-border bg-success-subtle", text: "text-success-foreground" },
 };
 
 /** Step 3. Every text of the report has both languages, so switching needs no request. */

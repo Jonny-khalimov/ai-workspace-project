@@ -4,6 +4,7 @@ import { FileText, Loader2, Lock, ShieldAlert, Upload, X } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
 
+import { ErrorState } from "@/components/error-state";
 import { Turnstile } from "@/components/turnstile";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -69,7 +70,7 @@ export function CareerForm({ input, setInput, onDone }: { input: CareerInput; se
 
   return (
     <div className="flex flex-col gap-4">
-      <section className="flex gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
+      <section className="flex gap-3 rounded-xl border border-warning-border bg-warning-subtle p-4 text-sm text-warning-foreground">
         <ShieldAlert className="mt-0.5 size-5 shrink-0" aria-hidden />
         <div className="flex flex-col gap-1 leading-relaxed">
           <h2 className="font-semibold">{t("career.form.privacyTitle")}</h2>
@@ -138,11 +139,7 @@ export function CareerForm({ input, setInput, onDone }: { input: CareerInput; se
 
       <Turnstile key={attempt} action="career" onToken={setToken} />
 
-      {error && (
-        <p className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive" role="alert" data-testid="career-error">
-          {error}
-        </p>
-      )}
+      {error && <ErrorState compact message={error} testId="career-error" />}
       <Button className="h-12 text-base" disabled={busy || todo !== null} onClick={submit} data-testid="career-submit">
         {busy && <Loader2 className="animate-spin" />}
         {t(busy ? "career.form.working" : "career.form.submit")}

@@ -41,7 +41,7 @@ export function MeetingStatus({ meeting }: { meeting: Meeting }) {
       </span>
       <Progress value={percentDone(meeting)} aria-label={label} />
       {meeting.waiting_until && (
-        <span className="text-xs text-amber-700 dark:text-amber-400">
+        <span className="text-xs text-warning-foreground">
           {t("meetings.waiting", { time: formatDateTime(meeting.waiting_until, locale) })}
         </span>
       )}

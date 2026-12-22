@@ -9,7 +9,12 @@ import { toApiError } from "@/lib/api";
 import { careerError } from "@/lib/career/api";
 import type { Question } from "@/lib/career/types";
 import { I18nProvider } from "@/lib/i18n";
+import { allKorean } from "@/lib/i18n/messages/ko";
+import { registerMessages } from "@/lib/i18n/store";
 import type { Text } from "@/lib/public-page";
+
+// errorMessage() translates outside React, from the shared store the providers fill in the app.
+registerMessages("ko", allKorean);
 
 const text = (value: string): Text => ({ ko: value, en: value });
 const question = (group: Question["group"], value: string): Question => ({
@@ -20,7 +25,7 @@ const question = (group: Question["group"], value: string): Question => ({
   outline: null,
   evidence: [],
 });
-const render = (node: React.ReactNode) => renderToStaticMarkup(<I18nProvider>{node}</I18nProvider>);
+const render = (node: React.ReactNode) => renderToStaticMarkup(<I18nProvider messages={allKorean}>{node}</I18nProvider>);
 
 describe("interview questions", () => {
   it("are numbered in the order of the groups", () => {
