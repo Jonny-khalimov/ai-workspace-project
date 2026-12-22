@@ -13,6 +13,7 @@ import { ChunkList } from "@/components/documents/chunk-list";
 import { MarkdownTable } from "@/components/documents/markdown-table";
 import type { ChunkItem } from "@/lib/documents";
 import { I18nProvider } from "@/lib/i18n";
+import { allKorean } from "@/lib/i18n/messages/ko";
 
 const ATTACKS = [
   "<script>alert(1)</script>",
@@ -84,7 +85,7 @@ function chunk(content: string): ChunkItem {
 describe("document chunks (ChunkList)", () => {
   it.each(ATTACKS)("shows %s in a chunk as plain text", (attack) => {
     const html = renderToStaticMarkup(
-      <I18nProvider>
+      <I18nProvider messages={allKorean}>
         <ChunkList chunks={[chunk(`본문 ${attack}`)]} />
       </I18nProvider>,
     );

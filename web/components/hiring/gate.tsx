@@ -25,7 +25,7 @@ export function HiringGate({ children }: { children: ReactNode }) {
 export function HumanBanner({ text }: { text?: string }) {
   const { t } = useI18n();
   return (
-    <p className="flex gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm leading-relaxed font-medium text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100" role="note" data-testid="human-banner">
+    <p className="flex gap-2 rounded-xl border border-warning-border bg-warning-subtle p-3 text-sm leading-relaxed font-medium text-warning-foreground" role="note" data-testid="human-banner">
       <Scale className="mt-0.5 size-4 shrink-0" aria-hidden /> {text ?? t("hiring.banner")}
     </p>
   );

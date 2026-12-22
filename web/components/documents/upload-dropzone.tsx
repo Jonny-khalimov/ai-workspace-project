@@ -106,7 +106,7 @@ export function UploadDropzone({ uploads, onFiles, onClear, teams, targetTeamId,
                 {u.error ? (
                   <CircleAlert className="size-4 shrink-0 text-destructive" />
                 ) : u.done ? (
-                  <CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
+                  <CheckCircle2 className="size-4 shrink-0 text-success" />
                 ) : null}
                 <span className="truncate font-medium">{u.name}</span>
                 {!u.error && !u.done && <span className="ml-auto text-muted-foreground">{u.progress}%</span>}

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { ErrorState } from "@/components/error-state";
 import { PageHeader } from "@/components/shell/page-header";
 import { GlossaryCard } from "@/components/teams/glossary-card";
 import { InviteLinkCard } from "@/components/teams/invite-link-card";
@@ -133,7 +134,7 @@ export function TeamsView() {
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 p-4 sm:p-8">
       <PageHeader title={t("teams.title")} subtitle={t("teams.subtitle")} />
-      {loadError && <p className="text-sm text-destructive">{loadError}</p>}
+      {loadError && <ErrorState message={loadError} onRetry={() => void load()} />}
       {!data && !loadError && <RowsSkeleton rows={6} />}
       {data && (
         <>

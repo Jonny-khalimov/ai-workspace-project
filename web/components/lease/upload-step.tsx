@@ -4,6 +4,7 @@ import { Loader2, Lock, ShieldAlert } from "lucide-react";
 import Link from "next/link";
 import { type Dispatch, type SetStateAction, useState } from "react";
 
+import { ErrorState } from "@/components/error-state";
 import { PagePicker } from "@/components/lease/page-picker";
 import { Turnstile } from "@/components/turnstile";
 import { Button } from "@/components/ui/button";
@@ -64,7 +65,7 @@ export function UploadStep({
 
   return (
     <div className="flex flex-col gap-4">
-      <section className="flex gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
+      <section className="flex gap-3 rounded-xl border border-warning-border bg-warning-subtle p-4 text-sm text-warning-foreground">
         <ShieldAlert className="mt-0.5 size-5 shrink-0" aria-hidden />
         <div className="flex flex-col gap-1">
           <h2 className="font-semibold">{t("lease.upload.privacyTitle")}</h2>
@@ -106,11 +107,7 @@ export function UploadStep({
 
       <Turnstile key={attempt} onToken={setToken} />
 
-      {error && (
-        <p className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive" role="alert" data-testid="lease-error">
-          {error}
-        </p>
-      )}
+      {error && <ErrorState compact message={error} testId="lease-error" />}
       <Button className="h-12 text-base" disabled={busy || todo !== null} onClick={submit} data-testid="lease-submit">
         {busy && <Loader2 className="animate-spin" />}
         {busy ? t("lease.upload.extracting") : t("lease.upload.submit")}

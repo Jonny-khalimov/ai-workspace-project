@@ -57,7 +57,7 @@ export function CitationChip({ citation: c, translate = false }: { citation: Cit
         closeDelay={100}
         render={<Link href={withTeam(citationHref(c))} prefetch={false} data-testid="citation-chip" />}
         aria-label={`${t("chat.source", { n: c.n })}: ${title}${trail.length ? `, ${trail.at(-1)}` : ""}`}
-        className="mx-0.5 inline-flex h-4 min-w-4 -translate-y-0.5 items-center justify-center rounded bg-primary/10 px-1 align-middle text-[10px] font-semibold text-primary no-underline hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-ring"
+        className="mx-0.5 inline-flex h-4 min-w-4 -translate-y-0.5 items-center justify-center rounded bg-primary/10 px-1 align-middle text-2xs font-semibold text-primary no-underline hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-ring"
       >
         {c.n}
       </PreviewCard.Trigger>
@@ -82,7 +82,7 @@ export function CitationChip({ citation: c, translate = false }: { citation: Cit
             <p lang="ko" className="mt-2 line-clamp-4 text-xs leading-relaxed text-muted-foreground">{c.snippet}</p>
             {translate && (
               <div className="mt-2 border-t pt-2" data-testid="citation-translation">
-                <p className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                <p className="flex items-center gap-1 text-2xs font-medium text-muted-foreground">
                   <Languages className="size-3" />
                   {t("translation.snippetLabel")}
                 </p>

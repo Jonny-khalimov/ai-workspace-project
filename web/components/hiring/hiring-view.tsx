@@ -4,6 +4,7 @@ import { Plus, UserSearch } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { ErrorState } from "@/components/error-state";
 import { AuditLog } from "@/components/hiring/audit-log";
 import { HumanBanner, LegalNotes } from "@/components/hiring/gate";
 import { PageHeader } from "@/components/shell/page-header";
@@ -21,17 +22,22 @@ export function HiringView() {
   const { me, withTeam } = useWorkspace();
   const [openings, setOpenings] = useState<Opening[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let stale = false;
     listOpenings().then(
-      (next) => !stale && setOpenings(next),
+      (next) => {
+        if (stale) return;
+        setOpenings(next);
+        setError(null);
+      },
       (err: unknown) => !stale && setError(hiringError(err, t)),
     );
     return () => {
       stale = true;
     };
-  }, [t]);
+  }, [t, attempt]);
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 p-4 sm:p-8">
@@ -45,7 +51,7 @@ export function HiringView() {
         }
       />
       <HumanBanner />
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      {error && <ErrorState message={error} onRetry={() => setAttempt((n) => n + 1)} />}
       {!openings && !error && <RowsSkeleton rows={4} />}
       {openings?.length === 0 && (
         <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed p-8 text-center" data-testid="hiring-empty">

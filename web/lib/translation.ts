@@ -5,7 +5,7 @@
  * translation no longer applies and the page offers to translate again.
  */
 
-import { API_URL, api, getToken, toApiError } from "@/lib/api";
+import { API_URL, api, apiFetch, getToken, toApiError } from "@/lib/api";
 
 export type TargetLanguage = "en";
 export type TranslationStatus = "pending" | "running" | "done" | "partial" | "failed";
@@ -78,7 +78,7 @@ export async function downloadTranslation(
   title: string,
   language: TargetLanguage = "en",
 ): Promise<void> {
-  const res = await fetch(`${API_URL}${base(documentId, language)}/download?format=${format}`, {
+  const res = await apiFetch(`${API_URL}${base(documentId, language)}/download?format=${format}`, {
     headers: { Authorization: `Bearer ${await getToken()}` },
     cache: "no-store",
   });

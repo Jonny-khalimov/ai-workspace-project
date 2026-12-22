@@ -132,7 +132,7 @@ export function FactsForm({
       data-testid={`facts-form-${mode}`}
     >
       {open.length > 0 && (
-        <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100" data-testid="needs-review">
+        <p className="rounded-lg border border-warning-border bg-warning-subtle p-3 text-sm text-warning-foreground" data-testid="needs-review">
           {t("lease.review.needs", { n: open.length })}
         </p>
       )}
@@ -161,7 +161,7 @@ export function FactsForm({
         </CardContent>
       </Card>
 
-      <Card className={cn(marked("contract.clauses") && "ring-2 ring-amber-400")}>
+      <Card className={cn(marked("contract.clauses") && "ring-2 ring-warning")}>
         <CardHeader>
           <CardTitle>{t("lease.review.clauses")}</CardTitle>
         </CardHeader>
@@ -253,7 +253,7 @@ function Field({
   const { t } = useI18n();
   const state = meta?.state;
   return (
-    <div className={cn("flex flex-col gap-1.5", marked && "rounded-lg bg-amber-50 p-2 ring-2 ring-amber-400 dark:bg-amber-950/40", className)} data-marked={marked}>
+    <div className={cn("flex flex-col gap-1.5", marked && "rounded-lg bg-warning-subtle p-2 ring-2 ring-warning", className)} data-marked={marked}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <label htmlFor={id} className="text-sm font-medium">
           {label}
@@ -349,7 +349,7 @@ function RowList<T extends { registered_on: string | null; cancelled: boolean }>
 }) {
   const { t } = useI18n();
   return (
-    <fieldset className={cn("flex flex-col gap-3 rounded-lg border p-3 sm:col-span-2", marked && "ring-2 ring-amber-400")}>
+    <fieldset className={cn("flex flex-col gap-3 rounded-lg border p-3 sm:col-span-2", marked && "ring-2 ring-warning")}>
       <legend className="px-1 text-sm font-medium">{title}</legend>
       {rows.length === 0 && <p className="text-sm text-muted-foreground">{t("lease.review.none")}</p>}
       {rows.map((row, i) => {

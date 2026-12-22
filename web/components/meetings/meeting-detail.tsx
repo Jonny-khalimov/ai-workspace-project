@@ -6,6 +6,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
+import { ErrorState } from "@/components/error-state";
 import { ActionItems } from "@/components/meetings/action-items";
 import { MeetingTranslation } from "@/components/meetings/meeting-translation";
 import { durationLabel } from "@/components/meetings/meetings-view";
@@ -83,7 +84,7 @@ export function MeetingDetailView() {
         <ArrowLeft className="size-4" />
         {t("meetings.title")}
       </Link>
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      {error && (meeting ? <ErrorState compact message={error} onRetry={() => void load()} /> : <ErrorState message={error} onRetry={() => void load()} />)}
       {meeting && (
         <>
           <Header meeting={meeting} onChanged={load} />

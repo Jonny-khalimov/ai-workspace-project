@@ -5,6 +5,7 @@ import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { ErrorState } from "@/components/error-state";
 import { loadRecipients, useRecipients } from "@/components/chat/approval-card";
 import { ParticipantsField } from "@/components/meetings/participants-field";
 import { Recorder } from "@/components/meetings/recorder";
@@ -251,11 +252,7 @@ export function NewMeeting() {
         </TabsContent>
       </Tabs>
 
-      {error && (
-        <p className="rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert" data-testid="meeting-error">
-          {error}
-        </p>
-      )}
+      {error && <ErrorState compact message={error} testId="meeting-error" />}
       {progress !== null && (
         <div className="flex flex-col gap-1 text-sm" role="status">
           <span>{t("meetings.form.uploading", { percent: progress })}</span>

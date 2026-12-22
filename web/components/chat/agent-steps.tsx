@@ -40,7 +40,7 @@ export function AgentSteps({ steps, running, llmCalls }: { steps: AgentStep[]; r
                 <span
                   className={cn(
                     "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full",
-                    state === "ok" && "bg-emerald-500/15 text-emerald-600",
+                    state === "ok" && "bg-success-subtle text-success-foreground",
                     state === "error" && "bg-destructive/15 text-destructive",
                     state === "running" && "text-muted-foreground",
                   )}
@@ -56,7 +56,7 @@ export function AgentSteps({ steps, running, llmCalls }: { steps: AgentStep[]; r
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="text-foreground">{s.label}</span>
-                  <span className="ml-1.5 font-mono text-[10px] text-muted-foreground">{s.tool}</span>
+                  <span className="ml-1.5 font-mono text-2xs text-muted-foreground">{s.tool}</span>
                   {(s.summary || s.error) && (
                     <span className={cn("block", s.error ? "text-destructive" : "text-muted-foreground")}>
                       {s.error ?? s.summary}

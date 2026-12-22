@@ -14,11 +14,11 @@ import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace";
 
 export const TYPE_STYLE: Record<FileType, string> = {
-  pdf: "text-red-600",
-  docx: "text-blue-600",
-  xlsx: "text-emerald-600",
-  hwp: "text-sky-600",
-  hwpx: "text-sky-600",
+  pdf: "text-label-red",
+  docx: "text-label-blue",
+  xlsx: "text-label-green",
+  hwp: "text-label-cyan",
+  hwpx: "text-label-cyan",
 };
 
 export function FileIcon({ type, className }: { type: FileType | null; className?: string }) {
@@ -39,7 +39,7 @@ export function InjectionBadge({ doc }: { doc: DocumentItem }) {
   return (
     <Badge
       variant="outline"
-      className="gap-1 border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+      className="gap-1 border-warning-border bg-warning-subtle text-warning-foreground"
       title={t("docs.injection.flaggedHint")}
     >
       <TriangleAlert className="size-3" />
@@ -217,7 +217,7 @@ function IndexBadge({ doc, onRetryIndexing }: { doc: DocumentItem; onRetryIndexi
   return (
     <div className="flex flex-col items-start gap-1">
       <Badge variant="outline">{t("docs.index.keyword")}</Badge>
-      <span className={cn("text-xs tabular-nums", warn ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground")}>
+      <span className={cn("text-xs tabular-nums", warn ? "text-warning-foreground" : "text-muted-foreground")}>
         {progress}
       </span>
       {doc.embedding_error && <span className="text-xs whitespace-normal text-muted-foreground">{doc.embedding_error}</span>}

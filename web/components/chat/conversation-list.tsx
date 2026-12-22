@@ -83,7 +83,7 @@ export function ConversationList({ conversations, activeId, disabled, onNew, onO
         )}
         {grouped.map(({ group, items }) => (
           <section key={group} className="flex flex-col gap-0.5">
-            <h3 className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">{t(GROUP_LABEL[group])}</h3>
+            <h3 className="px-2 pb-1 text-2xs font-medium text-muted-foreground">{t(GROUP_LABEL[group])}</h3>
             {items.map((c) =>
               editing === c.id ? (
                 <RenameInput

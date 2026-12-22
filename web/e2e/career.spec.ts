@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { CAREER_FILES, newAccount, signUpNewOrg } from "./helpers";
+import { CAREER_FILES, newAccount, open, signUpNewOrg } from "./helpers";
 
 /** Feature 5 (LLM_MODE=fake): the public career page on a phone, without a login. */
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -10,7 +10,7 @@ test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true
 const SECTIONS = ["match-section", "gaps-section", "improvements-section", "letter-section", "portfolio-section", "questions-section"];
 
 async function openCareer(page: Page): Promise<void> {
-  await page.goto("/career");
+  await open(page, "/career");
   await expect(page.getByTestId("career-todo")).toBeVisible();
   await page.waitForLoadState("networkidle");
 }
@@ -64,7 +64,7 @@ test("resume + screenshot of a posting: the report in the right order, English, 
   // English without a new request.
   let requests = 0;
   page.on("request", (r) => (requests += r.url().includes(":8000/career/") ? 1 : 0));
-  await page.getByTestId("career-language").click();
+  await page.getByTestId("site-language").click();
   await expect(page.getByTestId("match-section")).toContainText("Match score");
   await expect(page.getByTestId("question").first().locator("summary")).toContainText(/[A-Za-z]{4,}/);
   expect(requests).toBe(0);
@@ -90,7 +90,7 @@ test("logged in: the report can be saved as a private document", async ({ page }
   await page.getByTestId("career-save").click();
   await expect(page.getByTestId("career-saved")).toBeVisible();
 
-  await page.goto("/workspace/documents");
+  await open(page, "/workspace/documents");
   await page.getByTestId("scope-private").click();
   await expect(page.getByTestId("document-row")).toHaveCount(1);
   await expect(page.getByTestId("document-row")).toHaveAttribute("data-status", "ready", { timeout: 60_000 });

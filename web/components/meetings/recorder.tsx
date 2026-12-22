@@ -66,12 +66,12 @@ export function Recorder({ allowed, maxMinutes, recording, onChange, onActive, d
   const running = state === "recording";
   return (
     <div
-      className={cn("flex flex-col items-center gap-4 rounded-xl border-2 px-6 py-8", running ? "border-red-500 bg-red-500/5" : "border-amber-500 bg-amber-500/5")}
+      className={cn("flex flex-col items-center gap-4 rounded-xl border-2 px-6 py-8", running ? "border-danger bg-danger-subtle" : "border-warning bg-warning-subtle")}
       data-testid="recording-active"
       data-state={state}
     >
-      <p className={cn("flex items-center gap-2 font-medium", running ? "text-red-600" : "text-amber-700 dark:text-amber-400")} role="status">
-        <span className={cn("size-3 rounded-full", running ? "animate-pulse bg-red-600" : "bg-amber-500")} aria-hidden />
+      <p className={cn("flex items-center gap-2 font-medium", running ? "text-danger-foreground" : "text-warning-foreground")} role="status">
+        <span className={cn("size-3 rounded-full", running ? "animate-pulse bg-danger" : "bg-warning")} aria-hidden />
         {t(running ? "meetings.recorder.recording" : "meetings.recorder.paused")}
       </p>
       <p className="text-3xl font-semibold tabular-nums" role="timer">

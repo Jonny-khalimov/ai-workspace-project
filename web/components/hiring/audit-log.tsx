@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { ErrorState } from "@/components/error-state";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { type AuditEntry, hiringError, listAudit } from "@/lib/hiring";
 import { formatDateTime, useI18n } from "@/lib/i18n";
@@ -13,13 +14,14 @@ export function AuditLog({ openingId }: { openingId?: string }) {
   const [error, setError] = useState<string | null>(null);
 
   function load() {
+    setError(null);
     listAudit(openingId).then(setEntries, (err: unknown) => setError(hiringError(err, t)));
   }
 
   return (
     <details className="rounded-xl border p-4 text-sm" onToggle={(e) => e.currentTarget.open && load()} data-testid="audit-log">
       <summary className="cursor-pointer font-medium">{t("hiring.audit.title")}</summary>
-      {error && <p className="mt-3 text-destructive">{error}</p>}
+      {error && <ErrorState compact className="mt-3" message={error} onRetry={load} />}
       {entries?.length === 0 && <p className="mt-3 text-muted-foreground">{t("hiring.audit.empty")}</p>}
       {entries && entries.length > 0 && (
         <div className="mt-3 max-h-96 overflow-auto rounded-lg border">

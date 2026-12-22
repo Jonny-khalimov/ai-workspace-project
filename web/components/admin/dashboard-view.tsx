@@ -3,9 +3,11 @@
 import { AlertTriangle, CalendarRange, RefreshCw, Users } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-import { CostChart, ErrorsChart, LatencyChart, ModelShare, QuestionsChart, QuotaGauges } from "@/components/admin/charts";
+import dynamic from "next/dynamic";
+
+import { ErrorState } from "@/components/error-state";
+import { ChartCardSkeleton } from "@/components/admin/chart-skeleton";
 import { addDays, fmtPct, todayKst } from "@/components/admin/format";
-import { LeaseUsageCard } from "@/components/admin/lease-usage";
 import { KpiCards } from "@/components/admin/kpi-cards";
 import { DocumentHealthTable, FeedbackTable, SecurityEventsTable, SlowTable, UnansweredTable } from "@/components/admin/tables";
 import { PageHeader } from "@/components/shell/page-header";
@@ -33,17 +35,29 @@ import { listTeams, type TeamItem } from "@/lib/teams";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace";
 
+// The charts need recharts (~100 KB gzip). They load after the page shows, behind a skeleton of the
+// same size, so the dashboard's first JavaScript stays small and nothing jumps when they arrive.
+const loading = () => <ChartCardSkeleton />;
+const QuestionsChart = dynamic(() => import("@/components/admin/charts").then((m) => m.QuestionsChart), { ssr: false, loading });
+const LatencyChart = dynamic(() => import("@/components/admin/charts").then((m) => m.LatencyChart), { ssr: false, loading });
+const CostChart = dynamic(() => import("@/components/admin/charts").then((m) => m.CostChart), { ssr: false, loading });
+const ModelShare = dynamic(() => import("@/components/admin/charts").then((m) => m.ModelShare), { ssr: false, loading });
+const QuotaGauges = dynamic(() => import("@/components/admin/charts").then((m) => m.QuotaGauges), { ssr: false, loading });
+const ErrorsChart = dynamic(() => import("@/components/admin/charts").then((m) => m.ErrorsChart), { ssr: false, loading });
+const LeaseUsageCard = dynamic(() => import("@/components/admin/lease-usage").then((m) => m.LeaseUsageCard), { ssr: false, loading });
+
 type Preset = 7 | 30 | 90 | "custom";
 const ALL = "__all__";
 
 /** Loads one section; each section shows its own skeleton/error so a slow query blocks nothing else. */
 function useSection<T>(load: () => Promise<T>, key: string) {
+  const { t } = useI18n();
   const [state, setState] = useState<{ key: string; data: T | null; error: string | null }>({ key: "", data: null, error: null });
   useEffect(() => {
     let alive = true;
     load().then(
       (data) => alive && setState({ key, data, error: null }),
-      (err: unknown) => alive && setState({ key, data: null, error: errorMessage(err, "error") }),
+      (err: unknown) => alive && setState({ key, data: null, error: errorMessage(err, t("common.unknownError")) }),
     );
     return () => {
       alive = false;
@@ -112,7 +126,7 @@ function Dashboard() {
   const firstError = [overview, questions, models, unanswered].find((s) => s.error)?.error;
 
   return (
-    <div className="viz-root mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 sm:p-8">
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 sm:p-8">
       <PageHeader
         title={t("admin.title")}
         subtitle={t("admin.subtitle")}
@@ -145,9 +159,7 @@ function Dashboard() {
       </div>
 
       <Banners alerts={alerts.data} />
-      {firstError && (
-        <p className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">{firstError}</p>
-      )}
+      {firstError && <ErrorState compact message={firstError} onRetry={() => setRefresh((n) => n + 1)} />}
 
       <KpiCards data={overview.data} loading={overview.loading} />
 
@@ -240,8 +252,8 @@ function Banners({ alerts }: { alerts: Alerts | null }) {
   return (
     <div className="flex flex-col gap-2" role="status">
       {messages.map((m) => (
-        <p key={m} className={cn("flex items-start gap-2 rounded-lg border p-3 text-sm", "border-amber-500/50 bg-amber-500/10")}>
-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
+        <p key={m} className={cn("flex items-start gap-2 rounded-lg border p-3 text-sm", "border-warning-border bg-warning-subtle")}>
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
           {m}
         </p>
       ))}

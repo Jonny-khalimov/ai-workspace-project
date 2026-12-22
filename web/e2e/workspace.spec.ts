@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { RULES_DOCX, createWorkerKey, expectEmptyWorkerForm, expectInvitedForm, newAccount, signUpNewOrg, submitWorkerSignup } from "./helpers";
+import { createWorkerKey, expectEmptyWorkerForm, expectInvitedForm, newAccount, open, RULES_DOCX, signUpNewOrg, submitWorkerSignup } from "./helpers";
 
 /**
  * One admin's journey through the workspace, in order (later steps need the uploaded document).
@@ -27,7 +27,7 @@ test("1. \"Register a company\" creates a new organization and lands on chat wit
 });
 
 test("2. upload the 취업규칙 DOCX and wait until it is ready and fully indexed", async () => {
-  await page.goto("/workspace/documents");
+  await open(page, "/workspace/documents");
   // The empty list is rendered by client code after its fetch: the page is hydrated, so the file
   // input's change handler is attached (choosing a file earlier would do nothing).
   await expect(page.getByTestId("documents-empty")).toBeVisible();
@@ -47,7 +47,7 @@ test("2. upload the 취업규칙 DOCX and wait until it is ready and fully index
 });
 
 test("3. a question gets a streamed answer with a citation that opens the document at the chunk", async () => {
-  await page.goto("/workspace/chat");
+  await open(page, "/workspace/chat");
   await expect(page.getByTestId("empty-chat")).toBeVisible();
   await page.getByTestId("chat-input").fill("연차는 며칠이에요?");
   await page.getByTestId("chat-send").click();
@@ -67,7 +67,7 @@ test("3. a question gets a streamed answer with a citation that opens the docume
 });
 
 test("4. a question the documents cannot answer gets the 'not found' message", async () => {
-  await page.goto("/workspace/chat");
+  await open(page, "/workspace/chat");
   await page.getByTestId("chat-input").fill("화성 탐사 로켓의 연료는 무엇인가요?");
   await page.getByTestId("chat-send").click();
 
@@ -77,21 +77,21 @@ test("4. a question the documents cannot answer gets the 'not found' message", a
 });
 
 test("5. the admin dashboard loads with its KPI cards", async () => {
-  await page.goto("/workspace/admin");
+  await open(page, "/workspace/admin");
   await expect(page.getByTestId("kpi-card")).toHaveCount(8);
 });
 
 const GENERIC_ERROR = "키, 이메일 또는 회사명이 올바르지 않습니다";
 
 test("6. the invite link fills in the company; the worker types the emailed key and joins the SAME organization", async ({ browser }) => {
-  await page.goto("/workspace/teams");
+  await open(page, "/workspace/teams");
   const { key, link } = await createWorkerKey(page, member.fullName, member.email);
 
   // A separate browser context = a different person (no shared cookies).
   const context = await browser.newContext();
   const guest = await context.newPage();
   try {
-    await guest.goto(link);
+    await open(guest, link);
     await expectInvitedForm(guest, admin.company);
     await submitWorkerSignup(guest, member, { key });
     await guest.waitForURL(/\/workspace\/chat/);
@@ -102,7 +102,7 @@ test("6. the invite link fills in the company; the worker types the emailed key 
     await guest.keyboard.press("Escape");
     // A member doesn't see Team management (and the page itself refuses).
     await expect(guest.locator('a[href="/workspace/teams"]')).toHaveCount(0);
-    await guest.goto("/workspace/teams");
+    await open(guest, "/workspace/teams");
     await expect(guest.getByText("관리자만 이 페이지를 볼 수 있습니다.")).toBeVisible();
   } finally {
     await context.close();
@@ -116,13 +116,13 @@ test("6. the invite link fills in the company; the worker types the emailed key 
 
 test("7. \"Join as an employee\" by typing the key: a wrong email gets the generic error, the right one joins", async ({ browser }) => {
   const worker = newAccount("worker");
-  await page.goto("/workspace/teams");
+  await open(page, "/workspace/teams");
   const { key } = await createWorkerKey(page, worker.fullName, worker.email);
 
   const context = await browser.newContext();
   const guest = await context.newPage();
   try {
-    await guest.goto("/signup");
+    await open(guest, "/signup");
     await guest.getByTestId("signup-type-worker").click();
     // Lower case, no dashes and "㈜" in front of the company name are all accepted.
     const typedKey = key.toLowerCase().replaceAll("-", "");
@@ -140,7 +140,7 @@ test("7. \"Join as an employee\" by typing the key: a wrong email gets the gener
 
 test("8. a revoked key gets the same generic error", async ({ browser }) => {
   const late = newAccount("late");
-  await page.goto("/workspace/teams");
+  await open(page, "/workspace/teams");
   const { key, link } = await createWorkerKey(page, late.fullName, late.email);
   const row = page.locator(`[data-testid="worker-key-row"][data-email="${late.email}"]`);
   await row.getByRole("button", { name: "취소" }).click();
@@ -149,7 +149,7 @@ test("8. a revoked key gets the same generic error", async ({ browser }) => {
   const context = await browser.newContext();
   const guest = await context.newPage();
   try {
-    await guest.goto(link);
+    await open(guest, link);
     await expectInvitedForm(guest, admin.company);
     await submitWorkerSignup(guest, late, { key });
     await expect(guest.getByTestId("signup-error")).toHaveText(GENERIC_ERROR);
@@ -164,7 +164,7 @@ test("9. Team management: the admin adds the member to a second team (\"Add to t
   // allowed GET/POST/PATCH/DELETE but not PUT (the browser blocked the request, the API saw only
   // a failed OPTIONS preflight).
   const teamName = `E2E 2팀 ${Date.now().toString(36)}`;
-  await page.goto("/workspace/teams");
+  await open(page, "/workspace/teams");
   await page.getByLabel("새 팀 이름").fill(teamName);
   await page.getByRole("button", { name: "팀 만들기" }).click();
   await expect(page.getByRole("button", { name: `이름 바꾸기: ${teamName}` })).toBeVisible();
@@ -193,7 +193,7 @@ test("10. an old /invite/<key> link redirects to the empty employee form, withou
   const sent: string[] = [];
   guest.on("request", (r) => sent.push(`${r.url()} ${r.headers()["referer"] ?? ""}`));
   try {
-    await guest.goto(`/invite/${token}?company=Leak`);
+    await open(guest, `/invite/${token}?company=Leak`);
     await expect(guest).toHaveURL(/\/signup\?type=employee$/);
     await expectEmptyWorkerForm(guest);
     // Only the very first request (the old URL the person opened) contains the key: nothing after

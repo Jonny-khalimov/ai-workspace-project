@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { PASSWORD, createWorkerKey, expectInvitedForm, newAccount, signUpNewOrg, submitWorkerSignup } from "./helpers";
+import { createWorkerKey, expectInvitedForm, newAccount, open, PASSWORD, signUpNewOrg, submitWorkerSignup } from "./helpers";
 
 /**
  * Invite link + emailed key + the admin's bell. The key is read from the local fake mailbox
@@ -28,21 +28,21 @@ test.afterAll(async () => {
 
 /** The newest event of one type on the admin's activity page. */
 async function newestEvent(type: string) {
-  await page.goto("/workspace/activity");
+  await open(page, "/workspace/activity");
   const item = page.locator(`[data-testid="activity-item"][data-type="${type}"]`).first();
   await expect(item).toBeVisible();
   return item;
 }
 
 test("1. adding a member emails the key; the admin sees only that the email was sent", async () => {
-  await page.goto("/workspace/teams");
+  await open(page, "/workspace/teams");
   invite = await createWorkerKey(page, worker.fullName, worker.email);
   await expect(page.locator("body")).not.toContainText(invite.key);
   await expect(page.getByTestId("undelivered-key")).toHaveCount(0);
 });
 
 test("2. the invite link shows the company name, read-only; \"wrong company?\" clears it", async () => {
-  await guest.goto(invite.link);
+  await open(guest, invite.link);
   await expectInvitedForm(guest, admin.company);
   await guest.getByTestId("wrong-company").click();
   await expect(guest.locator('input[name="company_name"]')).toHaveValue("");
@@ -51,7 +51,7 @@ test("2. the invite link shows the company name, read-only; \"wrong company?\" c
 });
 
 test("3. a wrong key: the worker gets the general error, the admin the exact reason", async () => {
-  await guest.goto(invite.link);
+  await open(guest, invite.link);
   await expectInvitedForm(guest, admin.company);
   await submitWorkerSignup(guest, worker, { key: "ZZZ-ZZZZ-ZZZZ" });
   await expect(guest.getByTestId("signup-error")).toHaveText(GENERIC_SIGNUP_ERROR);
@@ -66,7 +66,7 @@ test("4. the worker signs up with the emailed key; the bell shows \"signed up\" 
   await page.getByTestId("activity-mark-read").click();
   await expect(page.getByTestId("activity-unread")).toHaveCount(0);
 
-  await guest.goto(invite.link);
+  await open(guest, invite.link);
   await expectInvitedForm(guest, admin.company);
   await submitWorkerSignup(guest, worker, { key: invite.key });
   await guest.waitForURL(/\/workspace\/chat/);
@@ -95,7 +95,7 @@ test("5. logout, then a wrong password: general error for the user, the reason f
   await guest.waitForURL(/\/login/);
   await expect(await newestEvent("member_logged_out")).toContainText(worker.fullName);
 
-  await guest.goto("/login"); // a fresh load: Next.js keeps the hidden sign-up page (same fields) after a soft navigation
+  await open(guest, "/login"); // a fresh load: Next.js keeps the hidden sign-up page (same fields) after a soft navigation
   const submit = async (password: string) => {
     await guest.locator('input[name="email"]').fill(worker.email);
     await guest.locator('input[name="password"]').fill(password);
@@ -117,7 +117,7 @@ test("5. logout, then a wrong password: general error for the user, the reason f
 });
 
 test("6. a new invite link stops the old one; the form falls back to typing the company", async () => {
-  await page.goto("/workspace/teams");
+  await open(page, "/workspace/teams");
   const field = page.getByTestId("invite-link");
   await expect(field).toHaveValue(invite.link);
   await page.getByTestId("invite-regenerate").click();
@@ -125,7 +125,7 @@ test("6. a new invite link stops the old one; the form falls back to typing the 
   await expect(field).not.toHaveValue(invite.link);
 
   await guest.context().clearCookies();
-  await guest.goto(invite.link);
+  await open(guest, invite.link);
   await expect(guest.getByText("초대 링크가 더 이상 유효하지 않습니다")).toBeVisible();
   await expect(guest.locator('input[name="company_name"]')).toBeEditable();
 });

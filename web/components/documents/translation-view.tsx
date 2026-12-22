@@ -4,6 +4,7 @@ import { Download, FileText, Languages, Loader2, RotateCw, TriangleAlert } from 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { ErrorState } from "@/components/error-state";
 import { MarkdownTable } from "@/components/documents/markdown-table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -109,7 +110,7 @@ export function TranslationView({ documentId, title, version, parsed }: Props) {
 
   const disclaimer = (
     <p
-      className="flex items-start gap-1.5 rounded-md bg-amber-500/10 p-2 text-sm font-medium text-amber-800 dark:text-amber-300"
+      className="flex items-start gap-1.5 rounded-md bg-warning-subtle p-2 text-sm font-medium text-warning-foreground"
       role="note"
       data-testid="translation-disclaimer"
     >
@@ -131,7 +132,7 @@ export function TranslationView({ documentId, title, version, parsed }: Props) {
         </p>
         <p className="text-sm text-muted-foreground">{t("translation.introBody")}</p>
         {disclaimer}
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        {error && <ErrorState compact message={error} onRetry={() => setTick((n) => n + 1)} />}
         {estimate ? (
           <div className="flex flex-col gap-1 text-sm">
             <p data-testid="translation-estimate">
@@ -143,7 +144,7 @@ export function TranslationView({ documentId, title, version, parsed }: Props) {
             {estimate.too_large ? (
               <p className="text-destructive">{t("translation.tooLarge", { max: estimate.max_calls })}</p>
             ) : estimate.estimated_calls > LARGE_CALLS ? (
-              <p className="text-amber-700 dark:text-amber-400">{t("translation.largeWarning")}</p>
+              <p className="text-warning-foreground">{t("translation.largeWarning")}</p>
             ) : null}
             {limitReached && <p className="text-destructive">{t("translation.limitReached")}</p>}
           </div>
@@ -193,7 +194,7 @@ export function TranslationView({ documentId, title, version, parsed }: Props) {
                   ? t("translation.failed")
                   : null}
             {translation.flagged_blocks > 0 && (
-              <span className="ml-2 text-amber-700 dark:text-amber-400">
+              <span className="ml-2 text-warning-foreground">
                 {t("translation.flaggedCount", { n: translation.flagged_blocks })}
               </span>
             )}
@@ -247,7 +248,7 @@ function Row({ block, translated, running }: { block: Block; translated?: Transl
   const failed = translated?.status === "failed";
   return (
     <div
-      className={cn("grid border-b last:border-b-0 md:grid-cols-2", flagged && "bg-amber-500/10")}
+      className={cn("grid border-b last:border-b-0 md:grid-cols-2", flagged && "bg-warning-subtle")}
       data-testid="translation-row"
       data-status={translated?.status ?? "pending"}
     >
@@ -263,7 +264,7 @@ function Row({ block, translated, running }: { block: Block; translated?: Transl
           <BlockText type={translated.type} text={translated.text} />
         )}
         {flagged && (
-          <Badge variant="outline" className="mt-2 border-amber-500/50 text-amber-800 dark:text-amber-300">
+          <Badge variant="outline" className="mt-2 border-warning-border text-warning-foreground">
             <TriangleAlert />
             {translated.missing_numbers.length
               ? t("translation.flaggedBlock", { numbers: translated.missing_numbers.join(", ") })

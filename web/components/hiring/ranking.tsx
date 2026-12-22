@@ -75,7 +75,7 @@ export function Ranking({ applicants, criteria }: { applicants: ApplicantRow[]; 
                             {a.status === "failed" && <Badge variant="destructive">{t("hiring.applicantStatus.failed")}</Badge>}
                             {a.injection_flagged && (
                               <span title={t("hiring.injection")}>
-                                <TriangleAlert className="size-4 text-amber-600" aria-label={t("hiring.injection")} />
+                                <TriangleAlert className="size-4 text-warning" aria-label={t("hiring.injection")} />
                               </span>
                             )}
                           </div>

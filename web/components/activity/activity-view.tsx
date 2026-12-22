@@ -4,6 +4,7 @@ import { CheckCheck, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { ErrorState } from "@/components/error-state";
 import { ActivityItem } from "@/components/activity/activity-item";
 import { PageHeader } from "@/components/shell/page-header";
 import { RowsSkeleton } from "@/components/shell/skeletons";
@@ -124,7 +125,7 @@ export function ActivityView() {
         </div>
       </div>
 
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      {error && <ErrorState message={error} onRetry={() => setRefresh((n) => n + 1)} />}
       {!state && !error && <RowsSkeleton rows={6} />}
       {state && state.items.length === 0 && <p className="text-sm text-muted-foreground">{t("activity.empty")}</p>}
       {state && state.items.length > 0 && (

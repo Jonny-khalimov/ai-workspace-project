@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { ErrorState } from "@/components/error-state";
 import { type ApprovalState, stateFromAction, timeOf } from "@/components/chat/approval-card";
 import { ChatMessage, type UiAgent, type UiMessage } from "@/components/chat/chat-message";
 import { ConversationList } from "@/components/chat/conversation-list";
@@ -165,16 +166,22 @@ export function ChatView() {
 
   // --- loading ---------------------------------------------------------------------------
 
+  // The conversation list; if the API can't be reached, the chat area says so with a Retry button.
+  const [listError, setListError] = useState<string | null>(null);
+  const [listAttempt, setListAttempt] = useState(0);
   useEffect(() => {
     listConversations()
-      .then(setConversations)
+      .then((list) => {
+        setConversations(list);
+        setListError(null);
+      })
       .catch((err: unknown) => {
         setConversations([]);
-        toast.error(errorMessage(err, t("common.unknownError")));
+        setListError(errorMessage(err, t("common.unknownError")));
       });
-    // Load once; errors are shown in the user's language at that moment.
+    // Errors are shown in the user's language at that moment.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [listAttempt]);
 
   useEffect(() => {
     if (!scopeId) return;
@@ -621,6 +628,7 @@ export function ChatView() {
             aria-live="polite"
           >
             <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4">
+              {listError && <ErrorState compact message={listError} onRetry={() => setListAttempt((n) => n + 1)} />}
               {loadingMessages ? (
                 <div className="flex flex-col gap-4">
                   <Skeleton className="ml-auto h-9 w-1/2 rounded-2xl" />

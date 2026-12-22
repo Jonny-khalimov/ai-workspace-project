@@ -3,6 +3,7 @@
 import { SearchX, Search as SearchIcon, TriangleAlert } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
+import { ErrorState } from "@/components/error-state";
 import { ResultCard, ScoreRow } from "@/components/search/result-card";
 import { EmptyDocuments, useReadyCount } from "@/components/shell/empty-documents";
 import { PageHeader } from "@/components/shell/page-header";
@@ -31,8 +32,12 @@ export function SearchView() {
   const [debug, setDebug] = useState(false);
   const [state, setState] = useState<State>({ status: "idle" });
 
-  async function handleSubmit(event: FormEvent) {
+  function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    void search();
+  }
+
+  async function search() {
     const q = query.trim();
     if (!q || state.status === "loading") return;
     setState({ status: "loading" });
@@ -81,7 +86,7 @@ export function SearchView() {
           </form>
 
           {state.status === "loading" && <RowsSkeleton rows={4} />}
-          {state.status === "error" && <p className="text-sm text-destructive">{state.message}</p>}
+          {state.status === "error" && <ErrorState compact message={state.message} onRetry={() => void search()} />}
           {state.status === "ok" && <Results data={state.data} />}
         </>
       )}
@@ -107,7 +112,7 @@ function Results({ data }: { data: SearchResponse }) {
   return (
     <section className="flex flex-col gap-3" aria-live="polite">
       {data.warnings.map((w) => (
-        <p key={w} className="flex gap-2 rounded-lg bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-400">
+        <p key={w} className="flex gap-2 rounded-lg bg-warning-subtle p-3 text-sm text-warning-foreground">
           <TriangleAlert className="size-4 shrink-0" />
           {w}
         </p>

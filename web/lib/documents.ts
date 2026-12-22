@@ -3,7 +3,7 @@
  * Every call sends the user's Supabase access token; the backend runs the query as that user (RLS).
  */
 
-import { API_URL, ApiError, api, getToken, query, toApiError } from "@/lib/api";
+import { API_URL, ApiError, api, getToken, networkError, query, toApiError } from "@/lib/api";
 
 export const ALLOWED_TYPES = ["pdf", "docx", "xlsx", "hwp", "hwpx"] as const;
 export type FileType = (typeof ALLOWED_TYPES)[number];
@@ -175,7 +175,7 @@ export async function uploadDocument(
       if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.response as DocumentItem);
       else reject(toApiError(xhr.status, xhr.response));
     };
-    xhr.onerror = () => reject(new ApiError("Network error: is the API running?", 0));
+    xhr.onerror = (e) => reject(networkError(e));
     xhr.send(form);
   });
 }

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { CAREER_FILES, createWorkerKey, newAccount, signUpNewOrg, submitWorkerSignup } from "./helpers";
+import { CAREER_FILES, createWorkerKey, newAccount, open, signUpNewOrg, submitWorkerSignup } from "./helpers";
 
 /** Feature 5 (LLM_MODE=fake): the HR tool. One company, one admin, one member. */
 test.describe.configure({ mode: "serial" });
@@ -24,7 +24,7 @@ test.afterAll(async () => {
 
 test("1. an opening: the AI suggests criteria, a person changes the weights", async () => {
   await signUpNewOrg(page, admin);
-  await page.goto("/workspace/hiring");
+  await open(page, "/workspace/hiring");
   await expect(page.getByTestId("hiring-empty")).toBeVisible();
   await expect(page.getByTestId("human-banner")).toContainText("최종 판단은 담당자가 합니다");
   await page.getByTestId("legal-notes").locator("summary").click();
@@ -101,7 +101,7 @@ test("3. the applicant page: blind, portfolio, questions last, name only on requ
 });
 
 test("4. new criteria: score again; the activity log names everything; the uploader is notified", async () => {
-  await page.goto("/workspace/hiring");
+  await open(page, "/workspace/hiring");
   await page.getByTestId("opening-row").getByRole("link").click();
   const opening = page.getByTestId("opening"); // the list before it stays in the document, hidden
   await opening.getByTestId("edit-criteria").locator("summary").click();
@@ -115,18 +115,18 @@ test("4. new criteria: score again; the activity log names everything; the uploa
   for (const action of ["uploaded", "viewed", "revealed", "exported", "criteria_changed", "rescored"]) {
     await expect(opening.locator(`[data-testid="audit-row"][data-action="${action}"]`).first()).toBeVisible();
   }
-  await page.goto("/workspace/activity");
+  await open(page, "/workspace/activity");
   await expect(page.locator('[data-testid="activity-item"][data-type="applicants_processed"]').first().getByRole("link")).toBeVisible();
 });
 
 test("5. a member can't open it until the admin gives the permission", async () => {
-  await page.goto("/workspace/teams");
+  await open(page, "/workspace/teams");
   const { key, link } = await createWorkerKey(page, member.fullName, member.email);
-  await guest.goto(link);
+  await open(guest, link);
   await submitWorkerSignup(guest, member, { key });
   await guest.waitForURL(/\/workspace\/chat/);
   await expect(guest.locator('a[href^="/workspace/hiring"]')).toHaveCount(0);
-  await guest.goto("/workspace/hiring");
+  await open(guest, "/workspace/hiring");
   await expect(guest.getByTestId("hiring-denied")).toBeVisible();
   await expect(guest.getByTestId("opening-row")).toHaveCount(0);
 
@@ -139,7 +139,7 @@ test("5. a member can't open it until the admin gives the permission", async () 
 });
 
 test("6. closing sets the deletion date; deleting removes everything", async () => {
-  await page.goto("/workspace/hiring");
+  await open(page, "/workspace/hiring");
   await page.getByTestId("opening-row").getByRole("link").click();
   await page.getByTestId("close-opening").click();
   await page.getByTestId("close-opening-confirm").click();

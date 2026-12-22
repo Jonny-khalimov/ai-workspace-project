@@ -20,6 +20,13 @@ import type { AnswerStatusCounts, Models, Point, Quota, Timeseries } from "@/lib
 import { type MessageKey, useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
+/** Quota levels use the reserved chart status colours (tokens that switch with the theme). */
+const QUOTA_TONE = {
+  critical: { icon: "text-status-critical", bar: "bg-status-critical" },
+  warning: { icon: "text-status-warning", bar: "bg-status-warning" },
+  ok: { icon: "text-status-good", bar: "bg-status-good" },
+} as const;
+
 /** A card with a title, a loading skeleton, an empty state and a "show table" toggle (the
  * accessible view of every chart: the same numbers as rows). */
 export function ChartCard({
@@ -220,7 +227,7 @@ export function LatencyChart({ data, loading }: { data: Timeseries | null; loadi
 function TooltipRow({ name, value, color }: { name: string; value: string; color?: string }) {
   return (
     <div className="flex w-full items-center gap-2">
-      <span className="size-2.5 shrink-0 rounded-[2px]" style={{ background: color }} aria-hidden />
+      <span className="size-2.5 shrink-0 rounded-xs" style={{ background: color }} aria-hidden />
       <span className="text-muted-foreground">{name}</span>
       <span className="ml-auto font-mono font-medium tabular-nums">{value}</span>
     </div>
@@ -332,7 +339,7 @@ export function ModelShare({ data, loading }: { data: Models | null; loading: bo
           <li key={`${m.provider}:${m.model}`} className="text-sm" title={`${m.provider}:${m.model}`}>
             <div className="flex items-baseline justify-between gap-2">
               <span className="flex min-w-0 items-center gap-2">
-                <span className="size-2.5 shrink-0 rounded-[2px]" style={{ background: modelColor(m.model) }} aria-hidden />
+                <span className="size-2.5 shrink-0 rounded-xs" style={{ background: modelColor(m.model) }} aria-hidden />
                 <span className="truncate font-medium">{m.model}</span>
               </span>
               <span className="shrink-0 tabular-nums">{fmtPct(m.share, 1)}</span>
@@ -366,7 +373,7 @@ export function QuotaGauges({ data, loading }: { data: Quota | null; loading: bo
         {rows.map((q) => {
           const ratio = q.ratio ?? 0;
           const level = ratio >= (data?.warning_ratio ?? 0.9) ? "critical" : ratio >= 0.8 ? "warning" : "ok";
-          const color = level === "critical" ? "var(--status-critical)" : level === "warning" ? "var(--status-warning)" : "var(--status-good)";
+          const tone = QUOTA_TONE[level];
           const Icon = level === "critical" ? OctagonAlert : level === "warning" ? AlertTriangle : CheckCircle2;
           const label = t(level === "critical" ? "admin.charts.quotaCritical" : level === "warning" ? "admin.charts.quotaWarning" : "admin.charts.quotaOk");
           return (
@@ -374,12 +381,13 @@ export function QuotaGauges({ data, loading }: { data: Quota | null; loading: bo
               <div className="flex items-baseline justify-between gap-2">
                 <span className="truncate font-medium" title={`${q.provider}:${q.model}`}>{q.model}</span>
                 <span className="flex shrink-0 items-center gap-1 text-xs">
-                  <Icon className="size-3.5" style={{ color }} aria-hidden />
+                  <Icon className={cn("size-3.5", tone.icon)} aria-hidden />
                   {label} <span className="tabular-nums">{q.ratio === null ? "-" : fmtPct(ratio)}</span>
                 </span>
               </div>
               <div className="mt-1 h-2 w-full rounded-full bg-muted" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(ratio * 100)} aria-label={q.model}>
-                <div className="h-2 rounded-full" style={{ width: `${Math.min(100, ratio * 100)}%`, background: color }} />
+                {/* Width is data, so it stays inline; the colour is a token class. */}
+                <div className={cn("h-2 rounded-full", tone.bar)} style={{ width: `${Math.min(100, ratio * 100)}%` }} />
               </div>
               <p className="mt-1 text-xs text-muted-foreground tabular-nums">
                 {[

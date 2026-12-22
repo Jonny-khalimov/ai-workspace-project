@@ -1,44 +1,166 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+/* Pretendard is NOT imported here: its 92 @font-face rules would make this render-blocking file
+   ~50% bigger. It is loaded on demand from /public/fonts (see lib/fonts.ts). */
 
 @custom-variant dark (&:is(.dark *));
 
+/*
+ * DESIGN TOKENS
+ *
+ * One source of truth: the raw tokens in :root (light) and .dark (dark) below.
+ * Components never use a palette colour (bg-red-50) or a hex value: only these names.
+ *
+ *   surfaces   background · surface · surface-muted · surface-hover · border · border-strong
+ *   text       text-primary · text-secondary · text-muted
+ *   brand      brand · brand-hover · brand-foreground · brand-subtle · brand-subtle-foreground
+ *   status     success · warning · danger · info, each with
+ *                <name>            solid (icons, dots, bars)
+ *                <name>-subtle     soft background
+ *                <name>-border     border on that background
+ *                <name>-foreground text on background, surface or the subtle background (AA)
+ *   labels     label-blue … label-red: categorical text (speakers, file types), AA on surfaces
+ *   charts     series-1..8 + status-good/warning/critical (Step 13 palette, now theme-aware)
+ *
+ * shadcn's names (primary, muted-foreground, card …) are kept as aliases of these, so the
+ * library components keep working. lib/design/contrast.test.ts checks every text pair for
+ * WCAG 2.2 AA in both themes.
+ */
+
 @theme inline {
+  /* --- colours: shadcn aliases ------------------------------------------------------ */
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-  --font-heading: var(--font-sans);
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
-  --color-ring: var(--ring);
-  --color-input: var(--input);
-  --color-border: var(--border);
-  --color-destructive: var(--destructive);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-accent: var(--accent);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-muted: var(--muted);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-secondary: var(--secondary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-primary: var(--primary);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-popover: var(--popover);
-  --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /* --- colours: our tokens --------------------------------------------------------- */
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-surface-hover: var(--surface-hover);
+  --color-border-strong: var(--border-strong);
+  --color-foreground-secondary: var(--text-secondary);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-brand-subtle: var(--brand-subtle);
+  --color-brand-subtle-foreground: var(--brand-subtle-foreground);
+  --color-overlay: var(--overlay);
+  --color-highlight: var(--highlight);
+  --color-redact: var(--redact);
+
+  --color-success: var(--success);
+  --color-success-subtle: var(--success-subtle);
+  --color-success-border: var(--success-border);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-subtle: var(--warning-subtle);
+  --color-warning-border: var(--warning-border);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-danger: var(--danger);
+  --color-danger-subtle: var(--danger-subtle);
+  --color-danger-border: var(--danger-border);
+  --color-danger-foreground: var(--danger-foreground);
+  --color-on-danger: var(--on-danger);
+  --color-info: var(--info);
+  --color-info-subtle: var(--info-subtle);
+  --color-info-border: var(--info-border);
+  --color-info-foreground: var(--info-foreground);
+
+  --color-label-blue: var(--label-blue);
+  --color-label-green: var(--label-green);
+  --color-label-violet: var(--label-violet);
+  --color-label-orange: var(--label-orange);
+  --color-label-pink: var(--label-pink);
+  --color-label-cyan: var(--label-cyan);
+  --color-label-red: var(--label-red);
+
+  --color-series-1: var(--series-1);
+  --color-series-2: var(--series-2);
+  --color-series-3: var(--series-3);
+  --color-series-4: var(--series-4);
+  --color-series-5: var(--series-5);
+  --color-series-6: var(--series-6);
+  --color-series-7: var(--series-7);
+  --color-series-8: var(--series-8);
+  --color-status-good: var(--status-good);
+  --color-status-warning: var(--status-warning);
+  --color-status-critical: var(--status-critical);
+
+  /* The landing hero: light with a soft blue glow in light mode, dark in dark mode (contrast-tested). */
+  --color-hero: var(--hero-bg);
+  --color-hero-surface: var(--hero-surface);
+  --color-hero-border: var(--hero-border);
+  --color-hero-foreground: var(--hero-text);
+  --color-hero-muted: var(--hero-text-muted);
+  --color-hero-accent: var(--hero-accent);
+
+  /* --- type: Pretendard + a scale tuned for Hangul ---------------------------------
+     Hangul glyphs are tall and dense, so body text gets more line-height (~1.6) than
+     a Latin-only design, and 11px is the smallest size we allow (2xs). */
+  --font-sans: var(--font-body);
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-heading: var(--font-sans);
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.125rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.375rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.625rem;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.75rem;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.875rem;
+  --text-2xl: 1.5rem;
+  --text-2xl--line-height: 2.125rem;
+  --text-3xl: 1.875rem;
+  --text-3xl--line-height: 2.5rem;
+  --text-4xl: 2.25rem;
+  --text-4xl--line-height: 2.875rem;
+  --text-5xl: 3rem;
+  --text-5xl--line-height: 3.5rem;
+  --text-6xl: 3.75rem;
+  --text-6xl--line-height: 4.25rem;
+  --tracking-tight: -0.02em;
+  --tracking-tighter: -0.03em;
+
+  /* --- spacing, layout ------------------------------------------------------------- */
+  --spacing: 0.25rem; /* the 4px grid: p-1 = 4px, p-4 = 16px */
+  --spacing-header: 4rem; /* public header height (h-header) */
+  --container-page: 72rem; /* max-w-page: public pages */
+
+  /* --- radius ----------------------------------------------------------------------- */
+  --radius-xs: 0.125rem; /* legend swatches, tooltip arrow */
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -46,91 +168,68 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
+
+  /* --- shadow (each theme sets its own strength) ------------------------------------ */
+  --shadow-xs: var(--elevation-xs);
+  --shadow-sm: var(--elevation-sm);
+  --shadow-md: var(--elevation-md);
+  --shadow-lg: var(--elevation-lg);
 }
 
+/* ===== raw tokens: light (default) ================================================= */
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
+  color-scheme: light;
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
-}
 
-.dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
-}
+  /* System Korean fonts first; .font-pretendard (below) puts Pretendard in front. */
+  --font-system:
+    -apple-system, BlinkMacSystemFont, system-ui, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  --font-body: var(--font-system);
 
-@layer base {
-  * {
-    @apply border-border outline-ring/50;
-  }
-  body {
-    @apply bg-background text-foreground;
-  }
-  html {
-    @apply font-sans;
-  }
-}
-/* Step 13 dashboard charts: a validated categorical palette (fixed slot order = CVD-safe on
-   adjacent pairs) and reserved status colors. Dark mode uses its own selected steps. */
-.viz-root {
+  --background: #f7f8fa;
+  --surface: #ffffff;
+  --surface-muted: #f0f2f5;
+  --surface-hover: #e9ecf1;
+  --border: #e2e5ea;
+  --border-strong: #7f8793;
+  --text-primary: #14171c;
+  --text-secondary: #3d4450;
+  --text-muted: #5b6370;
+
+  --brand: #1f4fbf;
+  --brand-hover: #1a429f;
+  --brand-foreground: #ffffff;
+  --brand-subtle: #eaf0fc;
+  --brand-subtle-foreground: #1a429f;
+  --focus-ring: #1f4fbf;
+
+  --success: #1a7f45;
+  --success-subtle: #e8f5ed;
+  --success-border: #a9d9bb;
+  --success-foreground: #12613a;
+  --warning: #b45d00;
+  --warning-subtle: #fdf3e1;
+  --warning-border: #efcf94;
+  --warning-foreground: #874400;
+  --danger: #c4312b;
+  --danger-subtle: #fdeceb;
+  --danger-border: #f1bebb;
+  --danger-foreground: #a3231e;
+  --on-danger: #ffffff;
+  --info: #0b6ea3;
+  --info-subtle: #e6f2f9;
+  --info-border: #aed5ec;
+  --info-foreground: #0a5884;
+
+  --label-blue: #1d5bd6;
+  --label-green: #137240;
+  --label-violet: #6a3fd1;
+  --label-orange: #b04a00;
+  --label-pink: #b8306f;
+  --label-cyan: #0b6a80;
+  --label-red: #c02a24;
+
+  /* Step 13 chart palette: fixed slot order is CVD-safe on adjacent pairs. Values unchanged. */
   --series-1: #257de0;
   --series-2: #f47230;
   --series-3: #00b894;
@@ -142,8 +241,105 @@
   --status-good: #0aac23;
   --status-warning: #fbb315;
   --status-critical: #dc3c3d;
+
+  --overlay: rgb(10 14 20 / 0.4);
+  --highlight: #fde68a;
+  --redact: #000000;
+
+  --elevation-xs: 0 1px 2px rgb(16 24 40 / 0.05);
+  --elevation-sm: 0 1px 3px rgb(16 24 40 / 0.08), 0 1px 2px rgb(16 24 40 / 0.04);
+  --elevation-md: 0 4px 12px rgb(16 24 40 / 0.08), 0 2px 4px rgb(16 24 40 / 0.04);
+  --elevation-lg: 0 16px 40px rgb(16 24 40 / 0.12), 0 4px 12px rgb(16 24 40 / 0.06);
+
+  /* Landing hero, light: a pale background with a soft blue glow. */
+  --hero-bg: #f4f7fd;
+  --hero-surface: #ffffff;
+  --hero-border: #d3ddf0;
+  --hero-text: #0f1a33;
+  --hero-text-muted: #4a5670;
+  --hero-accent: #1f4fbf;
+  --hero-glow-1: rgb(76 128 246 / 0.28);
+  --hero-glow-2: rgb(124 108 240 / 0.18);
+
+  /* shadcn aliases: same in both themes, because they point at the tokens above. */
+  --foreground: var(--text-primary);
+  --card: var(--surface);
+  --card-foreground: var(--text-primary);
+  --popover: var(--surface);
+  --popover-foreground: var(--text-primary);
+  --primary: var(--brand);
+  --primary-foreground: var(--brand-foreground);
+  --secondary: var(--surface-muted);
+  --secondary-foreground: var(--text-primary);
+  --muted: var(--surface-muted);
+  --muted-foreground: var(--text-muted);
+  --accent: var(--surface-hover);
+  --accent-foreground: var(--text-primary);
+  --destructive: var(--danger);
+  --input: var(--border-strong);
+  --ring: var(--focus-ring);
+  --chart-1: var(--series-1);
+  --chart-2: var(--series-2);
+  --chart-3: var(--series-3);
+  --chart-4: var(--series-4);
+  --chart-5: var(--series-5);
+  --sidebar: var(--surface);
+  --sidebar-foreground: var(--text-primary);
+  --sidebar-primary: var(--brand);
+  --sidebar-primary-foreground: var(--brand-foreground);
+  --sidebar-accent: var(--surface-hover);
+  --sidebar-accent-foreground: var(--text-primary);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--focus-ring);
 }
-.dark .viz-root {
+
+/* ===== raw tokens: dark ============================================================= */
+.dark {
+  color-scheme: dark;
+
+  --background: #0d1015;
+  --surface: #151920;
+  --surface-muted: #1c212a;
+  --surface-hover: #252b36;
+  --border: #2a303b;
+  --border-strong: #6c7583;
+  --text-primary: #e9ecf1;
+  --text-secondary: #bcc3ce;
+  --text-muted: #949dab;
+
+  --brand: #6f97f6;
+  --brand-hover: #8aabf8;
+  --brand-foreground: #0a1020;
+  --brand-subtle: #18233d;
+  --brand-subtle-foreground: #a9c1fb;
+  --focus-ring: #6f97f6;
+
+  --success: #3fb872;
+  --success-subtle: #10261a;
+  --success-border: #22573a;
+  --success-foreground: #7fd8a3;
+  --warning: #e2a13c;
+  --warning-subtle: #2b1e0b;
+  --warning-border: #694813;
+  --warning-foreground: #f1c475;
+  --danger: #ee6b66;
+  --danger-subtle: #301415;
+  --danger-border: #72302e;
+  --danger-foreground: #ff9d98;
+  --on-danger: #1a0606;
+  --info: #4fb1e4;
+  --info-subtle: #0c2331;
+  --info-border: #1d4e6b;
+  --info-foreground: #8dcdf0;
+
+  --label-blue: #7aa7ff;
+  --label-green: #6fcf97;
+  --label-violet: #b39cff;
+  --label-orange: #ffa36b;
+  --label-pink: #f58bbd;
+  --label-cyan: #5fcde3;
+  --label-red: #ff8a84;
+
   --series-1: #338ced;
   --series-2: #e76624;
   --series-3: #00a888;
@@ -152,4 +348,81 @@
   --series-6: #0aac23;
   --series-7: #9887ef;
   --series-8: #eb6263;
+
+  --overlay: rgb(0 0 0 / 0.6);
+  --highlight: #6b5310;
+
+  --elevation-xs: 0 1px 2px rgb(0 0 0 / 0.4);
+  --elevation-sm: 0 1px 3px rgb(0 0 0 / 0.5), 0 1px 2px rgb(0 0 0 / 0.3);
+  --elevation-md: 0 4px 12px rgb(0 0 0 / 0.5), 0 2px 4px rgb(0 0 0 / 0.3);
+  --elevation-lg: 0 16px 40px rgb(0 0 0 / 0.6), 0 4px 12px rgb(0 0 0 / 0.4);
+
+  /* Landing hero, dark: deep navy with a blue glow. */
+  --hero-bg: #070b16;
+  --hero-surface: #0f1526;
+  --hero-border: #232c44;
+  --hero-text: #f2f5fb;
+  --hero-text-muted: #a9b3c7;
+  --hero-accent: #8fb0ff;
+  --hero-glow-1: rgb(47 98 230 / 0.45);
+  --hero-glow-2: rgb(91 76 220 / 0.3);
+}
+
+.font-pretendard {
+  --font-body: "Pretendard Variable", Pretendard, var(--font-system);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-background text-foreground;
+    /* Korean: break lines between words, not inside them; long URLs may still wrap. */
+    word-break: keep-all;
+    overflow-wrap: break-word;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply tracking-tight;
+    text-wrap: balance;
+  }
+  ::selection {
+    background: var(--brand-subtle);
+    color: var(--text-primary);
+  }
+}
+
+/* Theme switch: no colour transitions for that one frame (see components/theme/use-theme.ts). */
+.theme-switching,
+.theme-switching * {
+  transition: none !important;
+}
+
+/* Landing hero glow: two blurred radial gradients, pure CSS (no image, so LCP is untouched). */
+@layer components {
+  .hero-glow {
+    background-color: var(--hero-bg);
+    background-image:
+      radial-gradient(60% 50% at 50% 0%, var(--hero-glow-1), transparent 70%),
+      radial-gradient(40% 40% at 85% 30%, var(--hero-glow-2), transparent 70%),
+      radial-gradient(35% 35% at 10% 40%, var(--hero-glow-2), transparent 70%);
+  }
+}
+
+/* Everyone who asked the OS for less motion gets (almost) none. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

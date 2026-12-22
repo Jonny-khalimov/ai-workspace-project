@@ -21,6 +21,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
+import { ErrorState } from "@/components/error-state";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ApiError, errorMessage } from "@/lib/api";
@@ -44,21 +45,25 @@ import { useWorkspace } from "@/lib/workspace";
 
 const POLL_MS = 2000;
 type Tab = "preview" | "text" | "chunks" | "translation";
-type Load<T> = { status: "loading" } | { status: "ok"; data: T } | { status: "error"; message: string };
+type Load<T> = { status: "loading" } | { status: "ok"; data: T } | { status: "error"; message: string; retry: () => void };
 
 /** Load something for the document once it is ready; reloads when `version` changes (after reprocessing). */
 function useReadyData<T>(id: string, ready: boolean, version: string, fetcher: (id: string) => Promise<T>): Load<T> {
+  const { t } = useI18n();
   const [state, setState] = useState<{ key: string; load: Load<T> } | null>(null);
-  const key = `${id}|${version}`;
+  const [attempt, setAttempt] = useState(0);
+  const key = `${id}|${version}|${attempt}`;
   useEffect(() => {
     if (!ready) return;
     let stale = false;
+    const retry = () => setAttempt((n) => n + 1);
     fetcher(id)
       .then((data) => !stale && setState({ key, load: { status: "ok", data } }))
-      .catch((err: unknown) => !stale && setState({ key, load: { status: "error", message: errorMessage(err, "error") } }));
+      .catch((err: unknown) => !stale && setState({ key, load: { status: "error", message: errorMessage(err, t("common.unknownError")), retry } }));
     return () => {
       stale = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, ready, key, fetcher]);
   return state?.key === key ? state.load : { status: "loading" };
 }
@@ -168,7 +173,11 @@ export function DocumentDetail() {
     return (
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 sm:p-8">
         {back}
-        <p className="text-sm text-destructive">{loadError.notFound ? t("doc.notFound") : loadError.message}</p>
+        {loadError.notFound ? (
+          <p className="text-sm text-muted-foreground">{t("doc.notFound")}</p>
+        ) : (
+          <ErrorState message={loadError.message} onRetry={refresh} />
+        )}
       </div>
     );
   }
@@ -210,7 +219,7 @@ export function DocumentDetail() {
           <StatusBadge doc={doc} onRetryIndexing={(d) => run(() => embedDocument(d.id), t("docs.index.started"))} />
         </div>
         {doc.injection_flagged_chunks > 0 && (
-          <p className="flex items-start gap-1.5 rounded-md bg-amber-500/10 p-2 text-sm text-amber-800 dark:text-amber-300" role="status">
+          <p className="flex items-start gap-1.5 rounded-md bg-warning-subtle p-2 text-sm text-warning-foreground" role="status">
             <TriangleAlert className="mt-0.5 size-4 shrink-0" />
             {t("docs.injection.flaggedHint")}
           </p>
@@ -308,12 +317,12 @@ export function DocumentDetail() {
           </TabsContent>
           <TabsContent value="chunks" className="pt-2">
             {chunks.status === "loading" && <p className="text-sm text-muted-foreground">{t("common.loading")}</p>}
-            {chunks.status === "error" && <p className="text-sm text-destructive">{chunks.message}</p>}
+            {chunks.status === "error" && <ErrorState compact message={chunks.message} onRetry={chunks.retry} />}
             {chunks.status === "ok" && <ChunkList chunks={chunks.data} focusChunkId={tab === "chunks" ? focusChunk : null} />}
           </TabsContent>
           <TabsContent value="translation" className="pt-2">
             {text.status === "loading" && <p className="text-sm text-muted-foreground">{t("common.loading")}</p>}
-            {text.status === "error" && <p className="text-sm text-destructive">{text.message}</p>}
+            {text.status === "error" && <ErrorState compact message={text.message} onRetry={text.retry} />}
             {text.status === "ok" && tab === "translation" && (
               <TranslationView documentId={doc.id} title={doc.title} version={version} parsed={text.data} />
             )}
@@ -373,7 +382,7 @@ function PdfPreview({ id, title, page }: { id: string; title: string; page: numb
     return () => clearTimeout(timer);
   }, [link]);
 
-  if (error) return <p className="text-sm text-destructive">{error}</p>;
+  if (error) return <ErrorState compact message={error} onRetry={() => setNonce((n) => n + 1)} />;
   if (!link) return <div className="h-[75vh] animate-pulse rounded-lg bg-muted" />;
 
   return (
@@ -400,12 +409,12 @@ function PdfPreview({ id, title, page }: { id: string; title: string; page: numb
 function TextView({ load }: { load: Load<ParsedDocument> }) {
   const { t } = useI18n();
   if (load.status === "loading") return <p className="text-sm text-muted-foreground">{t("common.loading")}</p>;
-  if (load.status === "error") return <p className="text-sm text-destructive">{load.message}</p>;
+  if (load.status === "error") return <ErrorState compact message={load.message} onRetry={load.retry} />;
   return (
     <div className="flex flex-col gap-3">
       <p className="text-xs text-muted-foreground">{t("doc.blocks", { n: load.data.blocks.length })}</p>
       {load.data.warnings.map((w) => (
-        <p key={w} className="flex gap-2 rounded-lg bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-400">
+        <p key={w} className="flex gap-2 rounded-lg bg-warning-subtle p-3 text-sm text-warning-foreground">
           <TriangleAlert className="size-4 shrink-0" />
           {w}
         </p>
@@ -422,7 +431,7 @@ function BlockView({ block }: { block: Block }) {
     <div className="group flex gap-3">
       <div className="w-12 shrink-0 pt-0.5 text-right">
         {block.page_number != null && (
-          <Badge variant="outline" className="text-[10px]">
+          <Badge variant="outline" className="text-2xs">
             p.{block.page_number}
           </Badge>
         )}

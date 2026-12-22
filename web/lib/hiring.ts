@@ -1,7 +1,7 @@
 /** Typed calls to the FastAPI /hiring endpoints (admins and members with the "hiring" permission). */
 
 import { downloadFile } from "@/lib/agent";
-import { api, API_URL, ApiError, errorMessage, getToken, query, toApiError } from "@/lib/api";
+import { api, API_URL, ApiError, apiFetch, errorMessage, getToken, query, SLOW_TIMEOUT_MS, toApiError } from "@/lib/api";
 import type { EducationLevel, Line, MatchResult, PortfolioReview, Profile, Question, Requirement } from "@/lib/career/types";
 import type { Locale, MessageKey, Translate } from "@/lib/i18n";
 import type { Text } from "@/lib/public-page";
@@ -111,7 +111,11 @@ export async function uploadApplicants(openingId: string, files: File[], links: 
     form.append("files", file);
     form.append("links", links[i]?.trim() || " ");
   });
-  const res = await fetch(`${API_URL}/hiring/applicants`, { method: "POST", body: form, headers: { Authorization: `Bearer ${await getToken()}` } });
+  const res = await apiFetch(
+    `${API_URL}/hiring/applicants`,
+    { method: "POST", body: form, headers: { Authorization: `Bearer ${await getToken()}` } },
+    SLOW_TIMEOUT_MS,
+  );
   if (!res.ok) throw toApiError(res.status, await res.json().catch(() => null));
   return (await res.json()) as UploadResult;
 }

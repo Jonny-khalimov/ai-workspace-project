@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
-
+import { PublicHeader } from "@/components/site/public-header";
+import { SiteFooter } from "@/components/site/site-footer";
 import { type Locale, useI18n } from "@/lib/i18n";
 
 /**
@@ -11,7 +11,12 @@ import { type Locale, useI18n } from "@/lib/i18n";
  */
 
 type Section = { title: string; items: string[] };
-type Policy = { title: string; intro: string; updated: string; sections: Section[]; back: string; login: string };
+type Policy = {
+  title: string;
+  intro: string;
+  updated: string;
+  sections: Section[];
+};
 
 const POLICY: Record<Locale, Policy> = {
   ko: {
@@ -83,8 +88,6 @@ const POLICY: Record<Locale, Policy> = {
         ],
       },
     ],
-    back: "돌아가기",
-    login: "로그인",
   },
   en: {
     title: "Privacy policy",
@@ -155,8 +158,6 @@ const POLICY: Record<Locale, Policy> = {
         ],
       },
     ],
-    back: "Back",
-    login: "Log in",
   },
 };
 
@@ -164,30 +165,29 @@ export default function PrivacyPage() {
   const { locale } = useI18n();
   const policy = POLICY[locale];
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-6 sm:p-10">
-      <header className="flex flex-col gap-2">
-        <h1 className="text-3xl font-semibold">{policy.title}</h1>
-        <p className="text-muted-foreground">{policy.intro}</p>
-        <p className="text-xs text-muted-foreground">{policy.updated}</p>
-      </header>
-      {policy.sections.map((section) => (
-        <section key={section.title} className="flex flex-col gap-2">
-          <h2 className="text-lg font-semibold">{section.title}</h2>
-          <ul className="flex list-disc flex-col gap-1.5 pl-5 text-sm leading-relaxed">
-            {section.items.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
-        </section>
-      ))}
-      <nav className="flex gap-4 text-sm">
-        <Link href="/workspace" className="underline">
-          {policy.back}
-        </Link>
-        <Link href="/login" className="underline">
-          {policy.login}
-        </Link>
-      </nav>
-    </main>
+    <>
+      <PublicHeader />
+      <main
+        id="main"
+        className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 p-6 sm:p-10"
+      >
+        <header className="flex flex-col gap-2">
+          <h1 className="text-3xl font-semibold">{policy.title}</h1>
+          <p className="text-muted-foreground">{policy.intro}</p>
+          <p className="text-xs text-muted-foreground">{policy.updated}</p>
+        </header>
+        {policy.sections.map((section) => (
+          <section key={section.title} className="flex flex-col gap-2">
+            <h2 className="text-lg font-semibold">{section.title}</h2>
+            <ul className="flex list-disc flex-col gap-1.5 pl-5 text-sm leading-relaxed">
+              {section.items.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </main>
+      <SiteFooter />
+    </>
   );
 }

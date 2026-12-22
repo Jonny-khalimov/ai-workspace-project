@@ -5,10 +5,11 @@ import { describe, expect, it } from "vitest";
 
 import { SignupCheckEmail } from "@/components/signup-check-email";
 import { I18nProvider } from "@/lib/i18n";
+import { allKorean } from "@/lib/i18n/messages/ko";
 
 const render = (email: string) =>
   renderToStaticMarkup(
-    <I18nProvider>
+    <I18nProvider messages={allKorean}>
       <SignupCheckEmail email={email} />
     </I18nProvider>,
   );

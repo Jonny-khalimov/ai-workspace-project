@@ -4,6 +4,7 @@ import { Lock, Mic, Plus } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { ErrorState } from "@/components/error-state";
 import { MeetingStatus } from "@/components/meetings/status";
 import { PageHeader } from "@/components/shell/page-header";
 import { RowsSkeleton } from "@/components/shell/skeletons";
@@ -65,7 +66,7 @@ export function MeetingsView() {
           </Button>
         }
       />
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      {error && <ErrorState message={error} onRetry={() => setTick((n) => n + 1)} />}
       {!meetings && !error && <RowsSkeleton rows={5} />}
       {meetings?.length === 0 && (
         <div className="m-auto flex max-w-sm flex-col items-center gap-3 rounded-xl border border-dashed p-8 text-center" data-testid="meetings-empty">

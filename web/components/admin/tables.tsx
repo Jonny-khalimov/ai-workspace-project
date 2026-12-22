@@ -193,7 +193,7 @@ export function SlowTable({ items, loading }: { items: SlowItem[]; loading: bool
                               <li key={name} className="grid grid-cols-[8rem_1fr_3.5rem] items-center gap-2 text-xs">
                                 <span className="truncate">{stageLabel(t, name)}</span>
                                 <span className="h-2 rounded-full bg-muted">
-                                  <span className="block h-2 rounded-full" style={{ width: `${(ms / max) * 100}%`, background: "var(--series-1)" }} />
+                                  <span className="block h-2 rounded-full bg-series-1" style={{ width: `${(ms / max) * 100}%` }} />
                                 </span>
                                 <span className="text-right tabular-nums">{fmtMs(ms)}</span>
                               </li>
@@ -214,7 +214,7 @@ export function SlowTable({ items, loading }: { items: SlowItem[]; loading: bool
                                     <td className="py-0.5 pr-2">{c.task}</td>
                                     <td className="py-0.5 pr-2 break-all">{c.model}</td>
                                     <td className="py-0.5 pr-2">
-                                      <span className={c.status === "ok" ? "" : "font-medium text-red-700 dark:text-red-400"}>{c.status}</span>
+                                      <span className={c.status === "ok" ? "" : "font-medium text-danger-foreground"}>{c.status}</span>
                                       {c.fallback_used && " ↪"}
                                     </td>
                                     <td className="py-0.5 pr-2 text-right tabular-nums">{fmtMs(c.latency_ms)}</td>

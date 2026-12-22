@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { ErrorState } from "@/components/error-state";
 import { MatchSection } from "@/components/career/match-section";
 import { PortfolioSection } from "@/components/career/portfolio-section";
 import { QuestionsSection } from "@/components/career/questions-section";
@@ -38,7 +39,11 @@ export function ApplicantView() {
   useEffect(() => {
     let stale = false;
     getApplicant(id).then(
-      (next) => !stale && setApplicant(next),
+      (next) => {
+        if (stale) return;
+        setApplicant(next);
+        setError(null);
+      },
       (err: unknown) => !stale && setError(hiringError(err, t)),
     );
     return () => {
@@ -78,7 +83,7 @@ export function ApplicantView() {
   if (!applicant) {
     return (
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 p-4 sm:p-8">
-        {error ? <p className="text-sm text-destructive">{error}</p> : <RowsSkeleton rows={6} />}
+        {error ? <ErrorState message={error} onRetry={() => setVersion((n) => n + 1)} /> : <RowsSkeleton rows={6} />}
       </div>
     );
   }
