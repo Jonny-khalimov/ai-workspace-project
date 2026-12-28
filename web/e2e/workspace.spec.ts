@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { createWorkerKey, expectEmptyWorkerForm, expectInvitedForm, newAccount, open, RULES_DOCX, signUpNewOrg, submitWorkerSignup } from "./helpers";
+import { createWorkerKey, expectEmptyWorkerForm, expectInvitedForm, newAccount, open, reload, RULES_DOCX, signUpNewOrg, submitWorkerSignup } from "./helpers";
 
 /**
  * One admin's journey through the workspace, in order (later steps need the uploaded document).
@@ -40,7 +40,7 @@ test("2. upload the 취업규칙 DOCX and wait until it is ready and fully index
   // The AI index (embeddings) finishes a moment later and the list stops polling at "ready", so
   // reload until the row says "fully indexed". No fixed sleeps: retry until it passes.
   await expect(async () => {
-    await page.reload();
+    await reload(page);
     await expect(row).toHaveAttribute("data-status", "ready", { timeout: 2_000 });
     await expect(row).toHaveAttribute("data-embedding", "done", { timeout: 2_000 });
   }).toPass({ timeout: 90_000, intervals: [1_000, 2_000, 3_000] });
@@ -109,7 +109,7 @@ test("6. the invite link fills in the company; the worker types the emailed key 
   }
 
   // The admin sees the new member and the key as used.
-  await page.reload();
+  await reload(page);
   await expect(page.getByText(member.email).first()).toBeVisible();
   await expect(page.locator(`[data-testid="worker-key-row"][data-email="${member.email}"]`)).toHaveAttribute("data-status", "used");
 });
@@ -181,7 +181,7 @@ test("9. Team management: the admin adds the member to a second team (\"Add to t
   await expect(page.getByText("팀에 추가했습니다")).toBeVisible();
 
   // Saved on the server, not only shown: still there after a reload.
-  await page.reload();
+  await reload(page);
   await expect(row.getByText(teamName, { exact: true })).toBeVisible();
   await expect(row.getByRole("button", { name: `${teamName}에서 빼기` })).toBeVisible();
 });

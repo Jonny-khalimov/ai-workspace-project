@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { MEETING_WAV, newAccount, open, RULES_DOCX, signUpNewOrg } from "./helpers";
+import { MEETING_WAV, newAccount, open, reload, RULES_DOCX, signUpNewOrg, waitUntilStreamed } from "./helpers";
 
 /**
  * Feature 3 (LLM_MODE=fake): recording -> transcript -> minutes -> chat citation with a time.
@@ -28,6 +28,7 @@ async function openForm(title: string): Promise<void> {
   await open(page, "/workspace/meetings");
   await page.getByTestId("new-meeting").click();
   await page.waitForURL(/\/workspace\/meetings\/new/);
+  await waitUntilStreamed(page); // the link does a full page load (microphone permission)
   await page.getByTestId("meeting-title").fill(title);
   await page.getByTestId("meeting-date").fill(MEETING_DATE);
 }
@@ -135,7 +136,7 @@ test("5. rename a speaker, tick off a task, save a new version of the minutes", 
     body.action_items[1].owner_confirmed = false;
     await route.fulfill({ response, json: body });
   });
-  await page.reload();
+  await reload(page);
   const guessed = page.getByTestId("action-item").nth(1);
   await expect(guessed.getByTestId("action-check-owner")).toHaveText("확인 필요");
   await page.unroute(detail);
@@ -149,7 +150,7 @@ test("5. rename a speaker, tick off a task, save a new version of the minutes", 
   await page.getByTestId("minutes-save").click();
   await expect(page.getByTestId("minutes")).toHaveAttribute("data-version", String(before + 1));
 
-  await page.reload();
+  await reload(page);
   await expect(page.getByTestId("minutes")).toContainText("직접 고친 개요입니다.");
   await expect(page.getByTestId("action-item").first()).toHaveAttribute("data-status", "done");
 });

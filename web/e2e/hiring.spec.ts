@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { CAREER_FILES, createWorkerKey, newAccount, open, signUpNewOrg, submitWorkerSignup } from "./helpers";
+import { CAREER_FILES, createWorkerKey, newAccount, open, reload, signUpNewOrg, submitWorkerSignup } from "./helpers";
 
 /** Feature 5 (LLM_MODE=fake): the HR tool. One company, one admin, one member. */
 test.describe.configure({ mode: "serial" });
@@ -130,10 +130,10 @@ test("5. a member can't open it until the admin gives the permission", async () 
   await expect(guest.getByTestId("hiring-denied")).toBeVisible();
   await expect(guest.getByTestId("opening-row")).toHaveCount(0);
 
-  await page.reload();
+  await reload(page);
   await page.locator(`[data-testid="member-row"][data-email="${member.email}"]`).getByTestId("member-hiring").click();
   await expect(page.getByText("채용 권한을 바꿨습니다")).toBeVisible();
-  await guest.reload();
+  await reload(guest);
   await expect(guest.getByTestId("opening-row")).toHaveCount(1);
   await expect(guest.getByTestId("audit-log")).toHaveCount(0); // admins only
 });

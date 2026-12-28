@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { newAccount, open, RULES_DOCX, signUpNewOrg, uploadAndWaitReady } from "./helpers";
+import { newAccount, open, reload, RULES_DOCX, signUpNewOrg, uploadAndWaitReady } from "./helpers";
 
 /**
  * Feature 2 (LLM_MODE=fake): English answer mode for a foreign worker and document translation.
@@ -33,7 +33,7 @@ test("1. English answer mode: a Korean question gets an English answer with a Ko
   ]);
   await page.keyboard.press("Escape");
   // Saved per user: still selected after a reload.
-  await page.reload();
+  await reload(page);
   await page.getByTestId("user-menu").click();
   await expect(page.getByTestId("answer-language-en").locator("svg").first()).toHaveClass(/opacity-100/);
   await page.keyboard.press("Escape");

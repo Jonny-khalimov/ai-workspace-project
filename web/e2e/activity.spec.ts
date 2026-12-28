@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { createWorkerKey, expectInvitedForm, newAccount, open, PASSWORD, signUpNewOrg, submitWorkerSignup } from "./helpers";
+import { createWorkerKey, expectInvitedForm, newAccount, open, PASSWORD, reload, signUpNewOrg, submitWorkerSignup } from "./helpers";
 
 /**
  * Invite link + emailed key + the admin's bell. The key is read from the local fake mailbox
@@ -77,7 +77,7 @@ test("4. the worker signs up with the emailed key; the bell shows \"signed up\" 
   await expect(guest.getByTestId("activity-unread")).toHaveCount(0);
   await guest.keyboard.press("Escape");
 
-  await page.reload();
+  await reload(page);
   await expect(page.getByTestId("activity-unread")).toHaveText("2");
   await page.getByTestId("activity-bell").click();
   const latest = page.locator('[data-slot="popover-content"] [data-testid="activity-item"]');
