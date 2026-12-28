@@ -136,7 +136,6 @@ export const core: Messages<"core"> = {
       products: "Products",
       project: "Project",
       privacy: "Privacy policy",
-      github: "GitHub",
     },
   },
 };

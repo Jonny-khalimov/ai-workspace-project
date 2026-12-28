@@ -1,20 +1,43 @@
 # AI Workspace
 
-[![CI](https://github.com/amirshokhkhalimov-cmd/ai-workspace-project/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/amirshokhkhalimov-cmd/ai-workspace-project/actions/workflows/ci.yml)
-[![Security](https://github.com/amirshokhkhalimov-cmd/ai-workspace-project/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/amirshokhkhalimov-cmd/ai-workspace-project/actions/workflows/security.yml)
-[![CodeQL](https://github.com/amirshokhkhalimov-cmd/ai-workspace-project/actions/workflows/security.yml/badge.svg?branch=main&event=schedule)](https://github.com/amirshokhkhalimov-cmd/ai-workspace-project/security/code-scanning)
+[![CI](https://github.com/Jonny-khalimov/ai-workspace-project/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Jonny-khalimov/ai-workspace-project/actions/workflows/ci.yml)
+[![Security](https://github.com/Jonny-khalimov/ai-workspace-project/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/Jonny-khalimov/ai-workspace-project/actions/workflows/security.yml)
+[![CodeQL](https://github.com/Jonny-khalimov/ai-workspace-project/actions/workflows/security.yml/badge.svg?branch=main&event=schedule)](https://github.com/Jonny-khalimov/ai-workspace-project/security/code-scanning)
 
-A portfolio platform with a shared AI core and three products:
+AI tools for work in Korea. The app reads long PDFs, meetings and contracts, answers in Korean or English, and shows where each answer came from.
 
-1. **Document assistant**: RAG + agents over company documents (login required)
-2. **Meeting assistant**: audio → Korean meeting minutes + action items (login required)
-3. **Lease contract checker**: 전세/월세 contract risk analysis (public page)
-4. **Career assistant**: resume and portfolio check for job seekers (public page) and a blind-mode hiring tool (company workspace)
+**[Live demo](https://ai-workspace-amirshokh.vercel.app)** · **[Case study](https://jonny-amirshok-khalimov-website.vercel.app/#ai-workspace)** · **[Security notes](SECURITY.md)** · **[Deployment guide](DEPLOY.md)**
+
+The [lease check](https://ai-workspace-amirshokh.vercel.app/lease) and [resume check](https://ai-workspace-amirshokh.vercel.app/career) work without an account.
+
+![AI Workspace home page](docs/images/home.jpg)
+
+| Answers with the exact article | A person approves before an email is sent |
+|---|---|
+| ![A cited answer in the document assistant](docs/images/answers.jpg) | ![The approval card for an email](docs/images/approval.jpg) |
+
+## What it does
+
+1. **Document assistant**: cited answers and agents over company documents (login required)
+2. **Meeting assistant**: audio to Korean minutes and action items (login required)
+3. **Lease contract checker**: 전세/월세 risk analysis (public page)
+4. **Career assistant**: resume and portfolio check (public page), and a blind-mode hiring tool (company workspace)
+
+## What is interesting in the code
+
+- **Korean search**: text is split into morphemes with Kiwi, then keyword and vector results are combined and reranked ([`api/core/retrieval`](api/core/retrieval)).
+- **Agents that ask first**: every action waits for a person, and email can only go to members of the same company ([`api/core/agents`](api/core/agents)).
+- **One model gateway**: each AI task has backup models, and a fake mode runs the app without API keys ([`api/core/llm`](api/core/llm)).
+- **Company data kept apart**: row-level access policies live in the database ([`supabase/migrations`](supabase/migrations)).
+- **Security test**: 13 attacks, including hidden instructions, data theft by email and zip bombs. All 13 were stopped. [SECURITY.md](SECURITY.md) also lists what is still open.
 
 ## Stack
 
-- `web/`: Next.js (App Router) + TypeScript + Tailwind
-- `api/`: FastAPI (Python 3.12), managed with [uv](https://docs.astral.sh/uv/)
+- `web/`: Next.js (App Router), TypeScript, Tailwind CSS
+- `api/`: FastAPI (Python 3.12), LangGraph, managed with [uv](https://docs.astral.sh/uv/)
+- Data: Supabase (PostgreSQL, pgvector, Auth, Storage)
+- Models: Gemini and Groq
+- Hosting: Vercel and Google Cloud Run
 
 ## Run locally
 
@@ -129,7 +152,7 @@ docker compose --env-file web/.env.local up --build   # production images of API
 docker compose down
 ```
 
-See `docker-compose.yml` for details and [DEPLOY.md](DEPLOY.md) for the deployment guide (nothing is deployed yet).
+See `docker-compose.yml` for details and [DEPLOY.md](DEPLOY.md) for the deployment guide.
 
 ### More evaluations
 

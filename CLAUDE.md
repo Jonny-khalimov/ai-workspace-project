@@ -36,5 +36,5 @@ Architecture: shared backend, two front doors.
 - Every backend feature gets at least one pytest test.
 - Do not add features or libraries I did not ask for in the current step.
 - After finishing a step: run the tests, show me how to run the app, and explain the
-  key files and decisions in simple English, because I need to explain this code in job interviews.
+  key files and decisions in simple English.
 - Do not make git commits unless I ask.

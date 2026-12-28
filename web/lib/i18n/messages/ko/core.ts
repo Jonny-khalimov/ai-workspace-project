@@ -138,7 +138,6 @@ export const core = {
       products: "제품",
       project: "프로젝트",
       privacy: "개인정보 처리방침",
-      github: "GitHub",
     },
   },
 } as const;

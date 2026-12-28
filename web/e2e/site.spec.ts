@@ -50,7 +50,6 @@ test.describe("desktop", () => {
   test("footer links", async ({ page }) => {
     await open(page, "/");
     const footer = page.locator("footer");
-    await expect(footer.locator('a[href^="https://github.com/"]')).toHaveAttribute("target", "_blank");
     await footer.locator('a[href="/privacy"]').click();
     await expect(page).toHaveURL(/\/privacy$/);
     await expect(page.getByRole("heading", { level: 1 })).toContainText("개인정보 처리방침");

@@ -3,8 +3,6 @@ import Link from "next/link";
 import { LogoMark } from "@/components/site/logo";
 import { T } from "@/components/site/t";
 
-export const GITHUB_URL = "https://github.com/amirshokhkhalimov-cmd/ai-workspace-project";
-
 /** Footer of the public pages. A server component: only the <T> texts hydrate. */
 export function SiteFooter() {
   const link = "rounded-sm text-muted-foreground transition-colors hover:text-foreground";
@@ -37,9 +35,6 @@ export function SiteFooter() {
           <h2 id="footer-project" className="font-semibold">
             <T k="site.footer.project" />
           </h2>
-          <a href={GITHUB_URL} className={link} target="_blank" rel="noopener noreferrer">
-            <T k="site.footer.github" />
-          </a>
           <Link href="/privacy" className={link}>
             <T k="site.footer.privacy" />
           </Link>
